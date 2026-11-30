@@ -21,11 +21,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-use zeitzeit::{
-    config::{Config, RateLimit},
-    router::build_router,
-    state::AppState,
-};
+use zeitzeit::{config::Config, router::build_router, state::AppState};
 
 pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
@@ -34,21 +30,7 @@ pub const LOGOUT: &str = "/api/v1/auth/logout";
 pub const PASSWORD: &str = "correct horse battery";
 
 pub fn test_app(pool: PgPool) -> TestClient {
-    let config = Config {
-        database_url: String::new(),
-        bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
-        session_ttl_hours: 1,
-        request_timeout_secs: 15,
-        max_body_bytes: 64 * 1024,
-        login: RateLimit {
-            interval_secs: 5,
-            burst_size: 5,
-        },
-        register: RateLimit {
-            interval_secs: 5,
-            burst_size: 5,
-        },
-    };
+    let config = Config::from_vars([("DATABASE_URL", "")]).expect("test config is valid");
 
     TestClient {
         app: build_router(AppState {

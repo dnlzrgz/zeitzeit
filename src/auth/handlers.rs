@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use axum::{Json, extract::State, http::StatusCode};
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
@@ -102,11 +102,10 @@ pub async fn login(
 
     // Unknown email or wrong password produce same response.
     let user = user.filter(|_| password_ok).ok_or(AppError::Unauthorized)?;
-    let expires_at = i64::try_from(state.config.session_ttl_hours)
-        .ok()
-        .and_then(Duration::try_hours)
-        .and_then(|ttl| Utc::now().checked_add_signed(ttl))
-        .ok_or_else(|| anyhow::anyhow!("session_ttl_hours out of range"))?;
+
+    let expires_at = Utc::now()
+        .checked_add_signed(state.config.session_ttl)
+        .ok_or_else(|| anyhow::anyhow!("session expiry out of range"))?;
 
     let token = tokens::generate()?;
     repo::insert_token(

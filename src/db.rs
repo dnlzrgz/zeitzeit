@@ -14,21 +14,25 @@ use crate::config::Config;
 
 pub async fn connect(config: &Config) -> Result<PgPool> {
     let started = Instant::now();
+    let db = &config.db;
     let options = PgConnectOptions::from_str(&config.database_url)?
         .application_name("zeitzeit")
         .options([
-            ("statement_timeout", "10000"),                   // 10s per statement
-            ("idle_in_transaction_session_timeout", "30000"), // 30s
-            ("lock_timeout", "5000"),                         // 5s waiting on locks
-            ("timezone", "UTC"),
+            ("statement_timeout", db.statement_timeout.as_millis()),
+            ("lock_timeout", db.lock_timeout.as_millis()),
+            (
+                "idle_in_transaction_session_timeout",
+                db.idle_in_transaction_timeout.as_millis(),
+            ),
         ])
+        .options([("timezone", "UTC")])
         .log_statements(LevelFilter::Debug)
         .log_slow_statements(LevelFilter::Warn, Duration::from_millis(500));
 
     let pool = PgPoolOptions::new()
-        .max_connections(10)
-        .min_connections(2)
-        .acquire_timeout(Duration::from_secs(2))
+        .max_connections(db.max_connections)
+        .min_connections(db.min_connections)
+        .acquire_timeout(db.acquire_timeout)
         .idle_timeout(Duration::from_secs(10 * 60))
         .max_lifetime(Duration::from_secs(30 * 60))
         .connect_with(options)

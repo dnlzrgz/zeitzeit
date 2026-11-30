@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use axum::{
     Router,
     body::Body,
@@ -44,7 +42,7 @@ pub fn build_router(state: AppState) -> Router {
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
-            Duration::from_secs(state.config.request_timeout_secs),
+            state.config.request_timeout,
         ))
         .layer(CatchPanicLayer::new())
         .layer(trace)

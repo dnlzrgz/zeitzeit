@@ -5,7 +5,7 @@ RUN cargo install cargo-watch --locked
 
 WORKDIR /src
 
-ENV BIND_ADDR=0.0.0.0:8080
+ENV ZZ_BIND_ADDR=0.0.0.0:8080
 ENV RUST_LOG=info
 
 EXPOSE 8080

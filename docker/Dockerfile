@@ -22,6 +22,6 @@ USER 10001
 WORKDIR /app
 COPY --from=builder /src/target/release/zeitzeit /app/zeitzeit
 
-ENV BIND_ADDR=0.0.0.0:8080
+ENV ZZ_BIND_ADDR=0.0.0.0:8080
 EXPOSE 8080
 ENTRYPOINT ["/app/zeitzeit"]
