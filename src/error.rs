@@ -28,8 +28,8 @@ pub enum AppError {
 }
 
 /// RFC 9457 problem details.
-#[derive(Debug, Serialize)]
-struct ProblemDetails {
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+pub struct ProblemDetails {
     #[serde(rename = "type")]
     kind: &'static str,
     title: &'static str,

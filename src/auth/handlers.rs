@@ -5,10 +5,11 @@ use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 use crate::{
     auth::{repo, tokens},
-    error::AppError,
+    error::{AppError, ProblemDetails},
     extract::AppJson,
     state::AppState,
     users::{self, UserResponse, normalize_email},
@@ -18,17 +19,22 @@ use super::{extractor::AuthUser, password};
 
 const MAX_PASSWORD_CHARS: usize = 128;
 
-#[derive(Deserialize, Validate)]
+#[derive(Deserialize, Validate, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
     #[garde(email, length(max = 254))]
+    #[schema(format = Email, max_length = 254, example = "ada@example.com")]
     email: String,
     #[garde(length(chars, min = 1, max = 254))]
+    #[schema(min_length = 1, max_length = 254, example = "Ada")]
     display_name: String,
     #[garde(length(chars, min = 10, max = 128))]
+    #[schema(format = Password, min_length = 10, max_length = 128)]
     password: String,
+    /// IANA timezone name. Reports are computed in this timezone.
     #[serde(default = "default_timezone")]
     #[garde(custom(valid_timezone))]
+    #[schema(default = "UTC", example = "Europe/Madrid")]
     timezone: String,
 }
 
@@ -49,6 +55,24 @@ impl RegisterRequest {
     }
 }
 
+#[utoipa::path(
+    post,
+    path = "/register",
+    tag = "auth",
+    request_body = RegisterRequest,
+    responses(
+        (status = CREATED, description = "User created", body = UserResponse),
+        (status = BAD_REQUEST, description = "Malformed JSON",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = CONFLICT, description = "Email already registered",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded",
+            body = ProblemDetails, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying"))),
+    ),
+)]
 pub async fn register(
     State(state): State<AppState>,
     AppJson(mut req): AppJson<RegisterRequest>,
@@ -73,19 +97,40 @@ pub async fn register(
     Ok((StatusCode::CREATED, Json(user.into())))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct LoginRequest {
+    #[schema(example = "ada@example.com")]
     email: String,
+    #[schema(format = Password)]
     password: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct LoginResponse {
+    /// Session token for `Authorization: Bearer <token>`. Returned only once.
     token: String,
     expires_at: DateTime<Utc>,
 }
 
+#[utoipa::path(
+    post,
+    path = "/login",
+    tag = "auth",
+    request_body = LoginRequest,
+    responses(
+        (status = OK, description = "Session created", body = LoginResponse),
+        (status = BAD_REQUEST, description = "Malformed JSON",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Wrong email or password (not distinguished)",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNPROCESSABLE_ENTITY, description = "Missing or unknown fields",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded",
+            body = ProblemDetails, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying"))),
+    ),
+)]
 pub async fn login(
     State(state): State<AppState>,
     AppJson(req): AppJson<LoginRequest>,
@@ -124,6 +169,17 @@ pub async fn login(
     }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/logout",
+    tag = "auth",
+    security(("bearer" = [])),
+    responses(
+        (status = NO_CONTENT, description = "The token used for this request is revoked"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
 pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> Result<StatusCode, AppError> {
     repo::revoke_token(&state.pool, auth.token_id, auth.user_id).await?;
     Ok(StatusCode::NO_CONTENT)

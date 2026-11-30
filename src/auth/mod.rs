@@ -2,13 +2,15 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use axum::{
-    Router,
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
-    routing::post,
 };
 use tower_governor::{GovernorError, GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::set_header::SetResponseHeaderLayer;
+use utoipa_axum::{
+    router::{OpenApiRouter, UtoipaMethodRouterExt},
+    routes,
+};
 
 use crate::{config::Config, error::AppError, state::AppState};
 
@@ -18,7 +20,7 @@ pub mod password;
 mod repo;
 pub mod tokens;
 
-pub fn routes(config: &Config) -> Router<AppState> {
+pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
     let login_limit = GovernorConfigBuilder::default()
         .const_per_second(config.login.interval_secs)
         .const_burst_size(config.login.burst_size)
@@ -42,18 +44,14 @@ pub fn routes(config: &Config) -> Router<AppState> {
         }
     });
 
-    Router::new()
-        .route(
-            "/register",
-            post(handlers::register)
-                .route_layer(GovernorLayer::new(register_limit).error_handler(rate_limited)),
-        )
-        .route(
-            "/login",
-            post(handlers::login)
-                .route_layer(GovernorLayer::new(login_limit).error_handler(rate_limited)),
-        )
-        .route("/logout", post(handlers::logout))
+    OpenApiRouter::new()
+        .routes(routes!(handlers::register).map(|route| {
+            route.route_layer(GovernorLayer::new(register_limit).error_handler(rate_limited))
+        }))
+        .routes(routes!(handlers::login).map(|route| {
+            route.route_layer(GovernorLayer::new(login_limit).error_handler(rate_limited))
+        }))
+        .routes(routes!(handlers::logout))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),

@@ -7,6 +7,17 @@ use crate::{
     users::{UserResponse, repo},
 };
 
+#[utoipa::path(
+    get,
+    path = "/me",
+    tag = "users",
+    security(("bearer" = [])),
+    responses(
+        (status = OK, description = "The authenticated user", body = UserResponse),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = crate::error::ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
 pub async fn me(
     State(state): State<AppState>,
     auth: AuthUser,

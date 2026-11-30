@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 /// Day the week starts on: 0 = Sunday ... 6 = Saturday.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(try_from = "i16", into = "i16")]
+#[schema(value_type = i16, minimum = 0, maximum = 6)]
 pub struct WeekStart(i16);
 
 #[derive(Debug, thiserror::Error)]

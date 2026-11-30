@@ -2,17 +2,18 @@ mod handlers;
 pub mod repo;
 pub mod week_start;
 
-use axum::{Router, routing::get};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
 use crate::state::AppState;
 
 pub use week_start::WeekStart;
 
-pub fn routes() -> Router<AppState> {
-    Router::new().route("/me", get(handlers::me))
+pub fn routes() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(handlers::me))
 }
 
 #[derive(sqlx::FromRow)]
@@ -28,7 +29,7 @@ pub struct User {
     pub updated_at: DateTime<Utc>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct UserResponse {
     pub id: Uuid,
     pub email: String,

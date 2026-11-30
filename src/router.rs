@@ -1,8 +1,8 @@
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{DefaultBodyLimit, State},
-    http::{Request, StatusCode},
+    http::{Request, StatusCode, header},
     routing::get,
 };
 use tower_http::{
@@ -12,8 +12,10 @@ use tower_http::{
     trace::{DefaultOnResponse, TraceLayer},
 };
 use tracing::Level;
+use utoipa::OpenApi;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::{auth, state::AppState, users};
+use crate::{auth, openapi::ApiDoc, state::AppState, users};
 
 pub fn build_router(state: AppState) -> Router {
     let trace = TraceLayer::new_for_http()
@@ -34,11 +36,23 @@ pub fn build_router(state: AppState) -> Router {
         .on_response(DefaultOnResponse::new().level(Level::INFO))
         .on_failure(());
 
-    Router::new()
-        .route("/healthz", get(healthz))
-        .route("/readyz", get(readyz))
+    let (api_router, api) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(healthz))
+        .routes(routes!(readyz))
         .nest("/api/v1/auth", auth::routes(&state.config))
         .nest("/api/v1/users", users::routes())
+        .split_for_parts();
+    let spec = Bytes::from(api.to_json().expect("OpenAPI spec serializes"));
+
+    Router::new()
+        .route(
+            "/api/v1/openapi.json",
+            get(move || {
+                let spec = spec.clone();
+                async move { ([(header::CONTENT_TYPE, "application/json")], spec) }
+            }),
+        )
+        .merge(api_router)
         .layer(DefaultBodyLimit::max(state.config.max_body_bytes))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -51,10 +65,32 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Liveness: the process is up. Does not touch the database.
+#[utoipa::path(
+    get,
+    path = "/healthz",
+    tag = "health",
+    responses(
+        (status = OK, description = "The process is running", body = String,
+            content_type = "text/plain", example = "ok"),
+    ),
+)]
 async fn healthz() -> &'static str {
     "ok"
 }
 
+/// Readiness: the database is ready.
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "health",
+    responses(
+        (status = OK, description = "Ready to serve requests", body = String,
+            content_type = "text/plain", example = "ok"),
+        (status = SERVICE_UNAVAILABLE, description = "The database is not reachable",
+            body = String, content_type = "text/plain", example = "database not available"),
+    ),
+)]
 async fn readyz(State(state): State<AppState>) -> (StatusCode, &'static str) {
     match sqlx::query("SELECT 1").execute(&state.pool).await {
         Ok(_) => (StatusCode::OK, "ok"),

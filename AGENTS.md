@@ -10,14 +10,14 @@ A UI or CLI client is out of scope until after v0.1.
 
 Built so far: auth (register, login, logout) and `GET /api/v1/users/me`. The schema already has projects, tags, time entries and entry tags, but there are no endpoints for them yet.
 
-Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`.
+Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`, and the OpenAPI spec at `GET /api/v1/openapi.json`.
 
 ## Stack
 
 - Rust, edition 2024, MSRV 1.94. CI and the Dockerfiles pin toolchain 1.100.0.
 - Axum 0.8, sqlx 0.9 (Postgres 18), garde (validation), Argon2 (passwords), tower-http and tower_governor (middleware), tracing (logs).
 - sqlx queries are runtime-checked (`sqlx::query` / `query_as`). Do not use the `query!` macros. Migrations are embedded.
-- `utoipa` and `utoipa-axum` are dependencies but not used in `src/` yet.
+- utoipa and utoipa-axum generate the OpenAPI spec from the code (see API documentation below).
 
 Versions are in `Cargo.toml`; resolved versions are in `Cargo.lock`.
 
@@ -27,7 +27,8 @@ Versions are in `Cargo.toml`; resolved versions are in `Cargo.lock`.
 src/
   main.rs        Binary: .env, tracing, config, DB pool, migrations, Argon2 warm-up, serve, graceful shutdown
   lib.rs         Module exports (the integration tests use the library crate)
-  router.rs      build_router: routes, middleware stack, /healthz and /readyz
+  router.rs      build_router: routes, middleware stack, /healthz and /readyz, serves the OpenAPI spec
+  openapi.rs     ApiDoc: base OpenAPI document (title, description, bearer security scheme)
   config.rs      Config::from_env: env vars (`ZZ_` prefix, `__` separator for nested settings; `DATABASE_URL` is unprefixed) are read into a private RawConfig, then validated (ranges, rate limits) into Config
   db.rs          connect (pool options, per-session Postgres timeouts) and migrate (sqlx::migrate!)
   state.rs       AppState { pool, config: Arc<Config> }
@@ -55,7 +56,7 @@ This map can go stale. If it disagrees with the code, trust the code and update 
 
 ### Module shape
 
-Each feature module has the same shape: `mod.rs` (routes and types), `handlers.rs` (HTTP layer), `repo.rs` (SQL). Projects will be the first CRUD resource and the template for the rest.
+Each feature module has the same shape: `mod.rs` (routes as an `OpenApiRouter`, and types), `handlers.rs` (HTTP layer and `#[utoipa::path]` docs), `repo.rs` (SQL). Projects will be the first CRUD resource and the template for the rest.
 
 ### Request path
 
@@ -64,6 +65,17 @@ Outermost first: request id (set, then propagated), trace, panic catcher, timeou
 ### Errors
 
 Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler.
+
+### API documentation (OpenAPI)
+
+The spec is generated from the code with utoipa and utoipa-axum, serialized once at startup and served as JSON at `GET /api/v1/openapi.json`. There is no Swagger UI for now.
+
+- Register every route with `OpenApiRouter::routes(routes!(handler))` and give the handler a `#[utoipa::path]`. A plain `.route(...)` still works but leaves the route out of the spec, so do not use it for API routes. For per-route layers, use `routes!(handler).map(|route| route.route_layer(...))`, as the rate-limited auth routes do.
+- Request and response DTOs derive `ToSchema`. Newtypes declare their wire type (`#[schema(value_type = i16, minimum = 0, maximum = 6)]` on `WeekStart`). `#[schema]` limits mirror the `#[garde]` rules and are kept in sync by hand.
+- Authenticated routes declare `security(("bearer" = []))`. The scheme is registered in `openapi.rs`.
+- List every error status a handler can return as a tuple: `(status = ..., description = "...", body = ProblemDetails, content_type = "application/problem+json")`. Rate-limited routes also document the `Retry-After` header on 429. Generic errors that any route can return (413, 415, 503) are not listed.
+- Error tuples are repeated in each handler on purpose, so each endpoint lists exactly its own errors with its own wording. Rejected: shared `IntoResponses` types (shorter, but schemas referenced only through them are not collected by `routes!`, so `ProblemDetails` would need manual registration) and `ToResponse` (emits `$ref`s to `components.responses`, which `routes!` does not collect either, leaving them dangling).
+- `/healthz` and `/readyz` are in the spec under the `health` tag. They return plain text, the one exception to the problem+json rule.
 
 ### Configuration
 
@@ -110,7 +122,7 @@ Comments explain why: invariants, trade-offs, surprising choices. The existing `
 ## Documentation
 
 - Keep `README.md`, `.env.sample`, the `Makefile` and this file in sync with the code.
-- Document public behaviour (endpoints, status codes, error shapes, env vars) where users can find it. The OpenAPI decision determines how.
+- Document public behaviour where users can find it: endpoints, status codes and error shapes in the OpenAPI spec (`#[utoipa::path]`), env vars in `.env.sample`.
 - Record design decisions, with the reasoning and the rejected options, next to the code or in the README.
 
 ## Dependencies
