@@ -1,0 +1,128 @@
+# AGENTS.md
+
+Guide for contributors and coding agents working in this repository.
+
+## Overview
+
+ZeitZeit is a self-hosted personal time tracker exposed as a REST API (a small Toggl). A user has projects and tags, starts and stops a timer or enters time manually, and gets reports (totals by project, day and week, in the user's timezone).
+
+A UI or CLI client is out of scope until after v0.1.
+
+Built so far: auth (register, login, logout) and `GET /api/v1/users/me`. The schema already has projects, tags, time entries and entry tags, but there are no endpoints for them yet.
+
+Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`.
+
+## Stack
+
+- Rust, edition 2024, MSRV 1.94. CI and the Dockerfiles pin toolchain 1.100.0.
+- Axum 0.8, sqlx 0.9 (Postgres 18), garde (validation), Argon2 (passwords), tower-http and tower_governor (middleware), tracing (logs).
+- sqlx queries are runtime-checked (`sqlx::query` / `query_as`). Do not use the `query!` macros. Migrations are embedded.
+- `utoipa` and `utoipa-axum` are dependencies but not used in `src/` yet.
+
+Versions are in `Cargo.toml`; resolved versions are in `Cargo.lock`.
+
+## Repository layout
+
+```text
+src/
+  main.rs        Binary: .env, tracing, config, DB pool, migrations, Argon2 warm-up, serve, graceful shutdown
+  lib.rs         Module exports (the integration tests use the library crate)
+  router.rs      build_router: routes, middleware stack, /healthz and /readyz
+  config.rs      Config::from_env: env vars (`ZZ_` prefix, `__` separator for nested settings; `DATABASE_URL` is unprefixed) are read into a private RawConfig, then validated (ranges, rate limits) into Config
+  db.rs          connect (pool options, per-session Postgres timeouts) and migrate (sqlx::migrate!)
+  state.rs       AppState { pool, config: Arc<Config> }
+  error.rs       AppError: the single path from error to HTTP (application/problem+json)
+  extract.rs     AppJson: JSON extractor whose rejections are problem+json
+  auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); SQL (repo.rs); per-route rate limits (mod.rs)
+  users/         User row and response DTO, GET /users/me, WeekStart newtype (week_start.rs)
+migrations/      sqlx migrations (embedded at compile time)
+tests/           Integration tests, one file per area, shared helpers in tests/common/mod.rs
+docker/          Dockerfile, Dockerfile.dev and compose files (compose.yml plus dev and prod overrides)
+.github/         CI workflow (ci.yml)
+Makefile         Entry points: `make help`
+```
+
+This map can go stale. If it disagrees with the code, trust the code and update this file.
+
+## Setup and commands
+
+- `make help` lists all targets.
+- Tests need Postgres 18 and `DATABASE_URL`. Start the dev database with `make dev-db-up`.
+- `make check` runs what CI runs: format check, clippy with warnings as errors, tests. Run it before every commit.
+- Environment variables are documented in `.env.sample`. Do not read or print `.env`; it holds local secrets.
+
+## Architecture and conventions
+
+### Module shape
+
+Each feature module has the same shape: `mod.rs` (routes and types), `handlers.rs` (HTTP layer), `repo.rs` (SQL). Projects will be the first CRUD resource and the template for the rest.
+
+### Request path
+
+Outermost first: request id (set, then propagated), trace, panic catcher, timeout, body limit, handler. `/auth/register` and `/auth/login` also have a per-IP rate limit, and everything under `/auth` gets `Cache-Control: no-store`. Authenticated routes use the `AuthUser` extractor.
+
+### Errors
+
+Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler.
+
+### Configuration
+
+`Config::from_env` reads environment variables into a private `RawConfig`, then validates them (ranges, rate limits) into `Config`. Add new settings the same way, with validation.
+
+### Authentication
+
+Sessions are opaque random tokens; only their SHA-256 is stored. Argon2 hashing and verification run through `spawn_blocking` so they do not block the async runtime.
+
+### Data access
+
+- Scope by user: every query on user-owned data filters by `user_id`, and another user's resource is a 404. The composite foreign keys in the schema are a backstop; the code must not rely on them alone.
+- Validate in the application so error messages are useful. Keep the CHECK constraints in the migrations in sync with that validation. The database is the last line of defence, not the first.
+- Migrations are append-only. Never edit a migration that has been applied anywhere; add a new one.
+
+### Secrets
+
+Tokens and passwords never appear in logs, errors or responses. Login must not reveal whether an email exists.
+
+### Time
+
+- Store `timestamptz`.
+- Do not mix two clocks (app `Utc::now()` vs. the database's `now()`) within one operation without a reason.
+- Watch for timezone and DST edge cases in reports.
+
+### Concurrency
+
+Consider races, for example one running timer per user and concurrent logins. Keep blocking work off the async runtime.
+
+### Comments
+
+Comments explain why: invariants, trade-offs, surprising choices. The existing `///` comments are the model.
+
+## Testing
+
+- Integration tests live in `tests/`, one file per area (`health`, `register`, `login`, `logout`, `schema`). Use `#[sqlx::test]` (fresh database per test, migrations applied).
+- Shared helpers are in `tests/common/mod.rs`: `test_app` (builds the router with a test `Config`), `TestClient` and `TestRequest` (`get`, `post`, `header`, `bearer`, `json`, `raw`, `send`), `seed_user`, `login`, `json_body`, `assert_problem`, and the route constants `REGISTER`, `LOGIN`, `LOGOUT`.
+- Name tests as behaviour sentences without a `test_` prefix, e.g. `duplicate_email_is_a_conflict_even_with_different_case`.
+- Test through the HTTP surface when possible. Use unit tests for pure logic (tokens, newtypes, parsing).
+- For each endpoint, cover: the happy path, validation failures, auth failures, cross-user isolation, conflicts and not-found, boundary values, and the exact problem+json shape of each error.
+- For SQL and time logic, cover the awkward cases: concurrency, DST changes, midnight crossings, case-insensitive uniqueness, and NUL or control characters.
+- Known gap: the rate limiter never triggers in tests (each request gets a new client IP), so there is no 429 test.
+
+## Documentation
+
+- Keep `README.md`, `.env.sample`, the `Makefile` and this file in sync with the code.
+- Document public behaviour (endpoints, status codes, error shapes, env vars) where users can find it. The OpenAPI decision determines how.
+- Record design decisions, with the reasoning and the rejected options, next to the code or in the README.
+
+## Dependencies
+
+Several crates here have had breaking releases, and older examples are often wrong. Check API usage against the versions in `Cargo.lock`, and prefer primary sources (docs.rs, official repositories, specs, the Postgres docs) over blog posts.
+
+## Commits
+
+The history uses Conventional Commits: a lowercase type prefix, a colon, then a short imperative summary in lowercase, with no scope and no trailing period. Types in use: `feat`, `fix`, `test`, `build`, `ci`, `docs`.
+
+```text
+feat: add login and logout with token sessions
+fix: add one body limit for every route
+ci: bump Rust toolchain to 1.100.0
+```
