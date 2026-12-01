@@ -12,7 +12,7 @@ use crate::{
     error::{AppError, ProblemDetails},
     extract::AppJson,
     state::AppState,
-    users::{self, UserResponse, normalize_email},
+    users::{self, DisplayName, UserResponse, normalize_email},
 };
 
 use super::extractor::AuthUser;
@@ -25,9 +25,9 @@ pub struct RegisterRequest {
     #[garde(email, length(max = 254))]
     #[schema(format = Email, max_length = 254, example = "ada@example.com")]
     email: String,
-    #[garde(length(chars, min = 1, max = 254))]
-    #[schema(min_length = 1, max_length = 254, example = "Ada")]
-    display_name: String,
+    #[garde(skip)]
+    #[schema(value_type = String, min_length = 1, max_length = 254, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "Ada")]
+    display_name: DisplayName,
     #[garde(length(chars, min = 10, max = 128))]
     #[schema(format = Password, min_length = 10, max_length = 128)]
     password: String,
@@ -51,7 +51,6 @@ fn valid_timezone(value: &str, _: &()) -> garde::Result {
 impl RegisterRequest {
     fn normalize(&mut self) {
         self.email = normalize_email(&self.email);
-        self.display_name = self.display_name.trim().to_owned();
     }
 }
 
@@ -87,7 +86,7 @@ pub async fn register(
         &state.pool,
         &users::repo::NewUser {
             email: &req.email,
-            display_name: &req.display_name,
+            display_name: req.display_name.as_str(),
             password_hash: &password_hash,
             timezone: &req.timezone,
         },
@@ -124,7 +123,7 @@ pub struct LoginResponse {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Wrong email or password (not distinguished)",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = UNPROCESSABLE_ENTITY, description = "Missing or unknown fields",
+        (status = UNPROCESSABLE_ENTITY, description = "Missing or unknown fields, or characters that cannot be stored (NUL)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded",
             body = ProblemDetails, content_type = "application/problem+json",

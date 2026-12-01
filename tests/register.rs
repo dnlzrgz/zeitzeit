@@ -115,6 +115,14 @@ async fn invalid_payloads_are_rejected_and_nothing_is_stored(pool: PgPool) {
             json!({ "email": "a@example.com", "display_name": "    ", "password": PASSWORD }),
         ),
         (
+            "NUL in display name",
+            json!({ "email": "a@example.com", "display_name": "A\u{0}da", "password": PASSWORD }),
+        ),
+        (
+            "newline inside display name",
+            json!({ "email": "a@example.com", "display_name": "A\nda", "password": PASSWORD }),
+        ),
+        (
             "display name too long",
             json!({ "email": "a@example.com", "display_name": "a".repeat(255), "password": PASSWORD }),
         ),

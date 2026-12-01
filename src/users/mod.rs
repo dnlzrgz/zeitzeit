@@ -8,9 +8,11 @@ use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use crate::state::AppState;
+use crate::{name::Name, state::AppState};
 
 pub use week_start::WeekStart;
+
+pub type DisplayName = Name<254>;
 
 pub fn routes() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(handlers::me))

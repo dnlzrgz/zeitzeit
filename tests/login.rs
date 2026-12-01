@@ -59,3 +59,14 @@ async fn login_rejects_password_too_long(pool: PgPool) {
     let res = app.post(LOGIN).json(&body).send().await;
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[sqlx::test]
+async fn nul_in_email_is_a_client_error_not_a_500(pool: PgPool) {
+    let app = test_app(pool);
+    let body = json!({
+        "email": "ada\u{0}@example.com",
+        "password": PASSWORD,
+    });
+    let res = app.post(LOGIN).json(&body).send().await;
+    assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "NUL in email").await;
+}

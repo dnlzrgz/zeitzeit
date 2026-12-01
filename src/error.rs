@@ -86,6 +86,10 @@ fn db_status_and_detail(err: &sqlx::Error) -> (StatusCode, String) {
         sqlx::Error::Database(cause) if cause.is_check_violation() => {
             (StatusCode::UNPROCESSABLE_ENTITY, "invalid input")
         }
+        // 22021: Postgres cannot store NUL in text.
+        sqlx::Error::Database(cause) if cause.code().as_deref() == Some("22021") => {
+            (StatusCode::UNPROCESSABLE_ENTITY, "invalid input")
+        }
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "internal server error"),
     };
 

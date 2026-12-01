@@ -34,8 +34,9 @@ src/
   state.rs       AppState { pool, config: Arc<Config>, hasher: Hasher }
   error.rs       AppError: the single path from error to HTTP (application/problem+json)
   extract.rs     AppJson: JSON extractor whose rejections are problem+json
+  name.rs        Name<MAX>: single-line names parsed on deserialize (trimmed, 1..=MAX chars, no control characters)
   auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); background deletion of expired and revoked tokens (cleanup.rs); SQL (repo.rs); per-route rate limits (mod.rs)
-  users/         User row and response DTO, GET /users/me, WeekStart newtype (week_start.rs)
+  users/         User row and response DTO, GET /users/me, WeekStart newtype (week_start.rs), DisplayName = Name<254>
 migrations/      sqlx migrations (embedded at compile time)
 tests/           Integration tests, one file per area, shared helpers in tests/common/mod.rs
 docker/          Dockerfile, Dockerfile.dev and compose files (compose.yml plus dev and prod overrides)
@@ -66,12 +67,14 @@ Outermost first: request id (set, then propagated), trace, panic catcher, timeou
 
 Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler.
 
+Postgres cannot store NUL (`\0`) in `text` and fails with SQLSTATE 22021. `AppError` maps that to 422 as a backstop for input that reaches a query unvalidated (the login email, for example); validated fields reject it earlier with a clearer message.
+
 ### API documentation (OpenAPI)
 
 The spec is generated from the code with utoipa and utoipa-axum, serialized once at startup and served as JSON at `GET /api/v1/openapi.json`. There is no Swagger UI for now.
 
 - Register every route with `OpenApiRouter::routes(routes!(handler))` and give the handler a `#[utoipa::path]`. A plain `.route(...)` still works but leaves the route out of the spec, so do not use it for API routes. For per-route layers, use `routes!(handler).map(|route| route.route_layer(...))`, as the rate-limited auth routes do.
-- Request and response DTOs derive `ToSchema`. Newtypes declare their wire type (`#[schema(value_type = i16, minimum = 0, maximum = 6)]` on `WeekStart`). `#[schema]` limits mirror the `#[garde]` rules and are kept in sync by hand.
+- Request and response DTOs derive `ToSchema`. Newtypes declare their wire type (`#[schema(value_type = i16, minimum = 0, maximum = 6)]` on `WeekStart`). `#[schema]` limits mirror the `#[garde]` rules (or the newtype's parsing rules) and are kept in sync by hand. `Name` fields use `#[schema(value_type = String, min_length = 1, max_length = MAX, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$")]`; utoipa only accepts a literal pattern, so it is repeated on each field.
 - Authenticated routes declare `security(("bearer" = []))`. The scheme is registered in `openapi.rs`.
 - List every error status a handler can return as a tuple: `(status = ..., description = "...", body = ProblemDetails, content_type = "application/problem+json")`. Rate-limited routes also document the `Retry-After` header on 429. Generic errors that any route can return (413, 415, 503) are not listed.
 - Error tuples are repeated in each handler on purpose, so each endpoint lists exactly its own errors with its own wording. Rejected: shared `IntoResponses` types (shorter, but schemas referenced only through them are not collected by `routes!`, so `ProblemDetails` would need manual registration) and `ToResponse` (emits `$ref`s to `components.responses`, which `routes!` does not collect either, leaving them dangling).
@@ -91,6 +94,7 @@ Expired and revoked tokens are deleted hourly (and once at startup) by a backgro
 
 - Scope by user: every query on user-owned data filters by `user_id`, and another user's resource is a 404. The composite foreign keys in the schema are a backstop; the code must not rely on them alone.
 - Validate in the application so error messages are useful. Keep the CHECK constraints in the migrations in sync with that validation. The database is the last line of defence, not the first.
+- Single-line names typed by people (display, project and tag names) use `Name<MAX>`, which parses and validates on deserialize, with `#[garde(skip)]` on the field. Their column gets a matching CHECK: the length, plus `!~ '[\x01-\x1f\x7f-\x9f]'` for control characters (the range starts at `\x01` because NUL cannot be stored at all). Multi-line text, such as entry descriptions, will need its own rule that allows newlines.
 - Migrations are append-only. Never edit a migration that has been applied anywhere; add a new one.
 
 ### Secrets
