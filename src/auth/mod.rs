@@ -14,6 +14,7 @@ use utoipa_axum::{
 
 use crate::{config::Config, error::AppError, state::AppState};
 
+pub mod cleanup;
 pub mod extractor;
 mod handlers;
 pub mod password;

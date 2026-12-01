@@ -28,6 +28,7 @@ async fn main() -> Result<()> {
     db::migrate(&pool).await?;
 
     auth::password::warm_up();
+    let token_cleanup = auth::cleanup::spawn(pool.clone());
 
     let state = AppState {
         pool: pool.clone(),
@@ -41,6 +42,7 @@ async fn main() -> Result<()> {
     .with_graceful_shutdown(shutdown_signal())
     .await?;
 
+    token_cleanup.abort();
     pool.close().await;
 
     Ok(())

@@ -34,7 +34,7 @@ src/
   state.rs       AppState { pool, config: Arc<Config>, hasher: Hasher }
   error.rs       AppError: the single path from error to HTTP (application/problem+json)
   extract.rs     AppJson: JSON extractor whose rejections are problem+json
-  auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); SQL (repo.rs); per-route rate limits (mod.rs)
+  auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); background deletion of expired and revoked tokens (cleanup.rs); SQL (repo.rs); per-route rate limits (mod.rs)
   users/         User row and response DTO, GET /users/me, WeekStart newtype (week_start.rs)
 migrations/      sqlx migrations (embedded at compile time)
 tests/           Integration tests, one file per area, shared helpers in tests/common/mod.rs
@@ -84,6 +84,8 @@ The spec is generated from the code with utoipa and utoipa-axum, serialized once
 ### Authentication
 
 Sessions are opaque random tokens; only their SHA-256 is stored. Argon2 hashing and verification run through `spawn_blocking` so they do not block the async runtime, and always through `auth::password::Hasher`, which allows at most `hash_concurrency` (`ZZ_HASH_CONCURRENCY`) at a time to bound CPU and memory. Its semaphore permit moves into the blocking task, so a timed-out request cannot release it while Argon2 still runs. Do not call `spawn_blocking` for Argon2 directly.
+
+Expired and revoked tokens are deleted hourly (and once at startup) by a background task in `auth::cleanup`, which `main.rs` aborts before closing the pool. Lookups already reject these tokens, so the task only keeps the table small. Tokens with no expiry are kept until revoked.
 
 ### Data access
 

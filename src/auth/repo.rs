@@ -55,3 +55,15 @@ pub async fn revoke_token(pool: &PgPool, token_id: Uuid, user_id: Uuid) -> Resul
 
     Ok(())
 }
+
+pub async fn delete_stale_tokens(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "DELETE FROM auth_tokens
+         WHERE revoked_at IS NOT NULL
+            OR expires_at <= now()",
+    )
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected())
+}
