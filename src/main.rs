@@ -4,7 +4,13 @@ use anyhow::Result;
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
 
-use zeitzeit::{auth, config::Config, db, router::build_router, state::AppState};
+use zeitzeit::{
+    auth::{self, password},
+    config::Config,
+    db,
+    router::build_router,
+    state::AppState,
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -25,6 +31,7 @@ async fn main() -> Result<()> {
 
     let state = AppState {
         pool: pool.clone(),
+        hasher: password::Hasher::new(config.hash_concurrency),
         config,
     };
     axum::serve(

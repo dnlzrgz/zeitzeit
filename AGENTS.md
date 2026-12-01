@@ -31,7 +31,7 @@ src/
   openapi.rs     ApiDoc: base OpenAPI document (title, description, bearer security scheme)
   config.rs      Config::from_env: env vars (`ZZ_` prefix, `__` separator for nested settings; `DATABASE_URL` is unprefixed) are read into a private RawConfig, then validated (ranges, rate limits) into Config
   db.rs          connect (pool options, per-session Postgres timeouts) and migrate (sqlx::migrate!)
-  state.rs       AppState { pool, config: Arc<Config> }
+  state.rs       AppState { pool, config: Arc<Config>, hasher: Hasher }
   error.rs       AppError: the single path from error to HTTP (application/problem+json)
   extract.rs     AppJson: JSON extractor whose rejections are problem+json
   auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); SQL (repo.rs); per-route rate limits (mod.rs)
@@ -83,7 +83,7 @@ The spec is generated from the code with utoipa and utoipa-axum, serialized once
 
 ### Authentication
 
-Sessions are opaque random tokens; only their SHA-256 is stored. Argon2 hashing and verification run through `spawn_blocking` so they do not block the async runtime.
+Sessions are opaque random tokens; only their SHA-256 is stored. Argon2 hashing and verification run through `spawn_blocking` so they do not block the async runtime, and always through `auth::password::Hasher`, which allows at most `hash_concurrency` (`ZZ_HASH_CONCURRENCY`) at a time to bound CPU and memory. Its semaphore permit moves into the blocking task, so a timed-out request cannot release it while Argon2 still runs. Do not call `spawn_blocking` for Argon2 directly.
 
 ### Data access
 

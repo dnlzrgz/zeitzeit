@@ -15,7 +15,7 @@ use crate::{
     users::{self, UserResponse, normalize_email},
 };
 
-use super::{extractor::AuthUser, password};
+use super::extractor::AuthUser;
 
 const MAX_PASSWORD_CHARS: usize = 128;
 
@@ -81,7 +81,7 @@ pub async fn register(
     req.validate()
         .map_err(|report| AppError::Validation(report.to_string()))?;
 
-    let password_hash = password::password_hash(req.password).await?;
+    let password_hash = state.hasher.hash(req.password).await?;
 
     let user = users::repo::insert(
         &state.pool,
@@ -143,7 +143,7 @@ pub async fn login(
     let user = users::repo::find_by_email(&state.pool, &email).await?;
 
     let stored = user.as_ref().map(|u| u.password_hash.clone());
-    let password_ok = password::verify(req.password, stored).await?;
+    let password_ok = state.hasher.verify(req.password, stored).await?;
 
     // Unknown email or wrong password produce same response.
     let user = user.filter(|_| password_ok).ok_or(AppError::Unauthorized)?;

@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
-use zeitzeit::{config::Config, router::build_router, state::AppState};
+use zeitzeit::{auth, config::Config, router::build_router, state::AppState};
 
 pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
@@ -35,6 +35,7 @@ pub fn test_app(pool: PgPool) -> TestClient {
     TestClient {
         app: build_router(AppState {
             pool,
+            hasher: auth::password::Hasher::new(config.hash_concurrency),
             config: Arc::new(config),
         }),
     }

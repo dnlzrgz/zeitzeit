@@ -11,6 +11,10 @@ const MAX_BODY_BYTES_LIMIT: usize = 1024 * 1024; // 1 MiB
 const MAX_DB_CONNECTIONS: u32 = 100;
 const MAX_DB_TIMEOUT_SECS: u64 = 300;
 
+/// Each concurrent hash holds one core and ~19 MiB (argon2's default m_cost),
+/// so this caps hashing memory at roughly 1.2 GiB.
+const MAX_HASH_CONCURRENCY: usize = 64;
+
 #[derive(Clone)]
 pub struct RateLimit {
     pub interval_secs: u64,
@@ -116,6 +120,8 @@ struct RawConfig {
     register: RegisterRateLimit,
     #[serde(default)]
     db: RawDb,
+    #[serde(default = "default_hash_concurrency")]
+    hash_concurrency: usize,
 }
 
 fn default_bind_addr() -> SocketAddr {
@@ -132,6 +138,12 @@ fn default_request_timeout_secs() -> u64 {
 
 fn default_max_body_bytes() -> usize {
     64 * 1024
+}
+
+fn default_hash_concurrency() -> usize {
+    std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(MAX_HASH_CONCURRENCY)
 }
 
 #[derive(Clone)]
@@ -195,6 +207,7 @@ pub struct Config {
     pub login: RateLimit,
     pub register: RateLimit,
     pub db: DbConfig,
+    pub hash_concurrency: usize,
 }
 
 impl TryFrom<RawConfig> for Config {
@@ -212,6 +225,10 @@ impl TryFrom<RawConfig> for Config {
         ensure!(
             (1..=MAX_REQUEST_TIMEOUT_SECS).contains(&raw.request_timeout_secs),
             "request_timeout_secs must be between 1 and {MAX_REQUEST_TIMEOUT_SECS}",
+        );
+        ensure!(
+            (1..=MAX_HASH_CONCURRENCY).contains(&raw.hash_concurrency),
+            "hash_concurrency must be between 1 and {MAX_HASH_CONCURRENCY}",
         );
 
         let login = RateLimit::from(raw.login).validated("login")?;
@@ -231,6 +248,7 @@ impl TryFrom<RawConfig> for Config {
             login,
             register,
             db: DbConfig::try_from(raw.db)?,
+            hash_concurrency: raw.hash_concurrency,
         })
     }
 }
