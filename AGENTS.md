@@ -15,7 +15,7 @@ Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,
 ## Stack
 
 - Rust, edition 2024, MSRV 1.94. CI and the Dockerfiles pin toolchain 1.100.0.
-- Axum 0.8, sqlx 0.9 (Postgres 18), garde (validation), Argon2 (passwords), tower-http and tower_governor (middleware), tracing (logs).
+- Axum 0.8, sqlx 0.9 (Postgres 19), garde (validation), Argon2 (passwords), tower-http and tower_governor (middleware), tracing (logs).
 - sqlx queries are runtime-checked (`sqlx::query` / `query_as`). Do not use the `query!` macros. Migrations are embedded.
 - utoipa and utoipa-axum generate the OpenAPI spec from the code (see API documentation below).
 
@@ -49,7 +49,7 @@ This map can go stale. If it disagrees with the code, trust the code and update 
 ## Setup and commands
 
 - `make help` lists all targets.
-- Tests need Postgres 18 and `DATABASE_URL`. Start the dev database with `make dev-db-up`.
+- Tests need Postgres 19 and `DATABASE_URL`. Start the dev database with `make dev-db-up`.
 - `make check` runs what CI runs: format check, clippy with warnings as errors, tests. Run it before every commit.
 - Environment variables are documented in `.env.sample`. Do not read or print `.env`; it holds local secrets.
 
