@@ -1,7 +1,8 @@
--- updated_at is maintained by the database.
 CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    NEW.updated_at = now();
+    IF NEW IS DISTINCT FROM OLD THEN
+        NEW.updated_at = now();
+    END IF;
     RETURN NEW;
 END;
 $$;
@@ -12,7 +13,10 @@ CREATE TABLE users (
     email text UNIQUE NOT NULL CHECK (
         email <> '' AND email = lower(btrim(email)) AND length(email) <= 254
     ),
-    display_name text NOT NULL CHECK (length(btrim(display_name)) BETWEEN 1 AND 254),
+    display_name text NOT NULL
+        CHECK (length(btrim(display_name)) BETWEEN 1 AND 254)
+        CONSTRAINT users_display_name_no_control_chars
+            CHECK (display_name !~ '[\x01-\x1f\x7f-\x9f]'),
     password_hash text NOT NULL, -- argon2id PHC string
     timezone text NOT NULL DEFAULT 'UTC', -- IANA name
     week_start smallint NOT NULL DEFAULT 1 CHECK (week_start BETWEEN 0 AND 6), -- 0 = Sunday
@@ -38,7 +42,10 @@ CREATE TABLE auth_tokens (
 CREATE TABLE projects (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name text NOT NULL CHECK (length(name) BETWEEN 1 AND 200 AND name = btrim(name)),
+    name text NOT NULL
+        CHECK (length(name) BETWEEN 1 AND 200 AND name = btrim(name))
+        CONSTRAINT projects_name_no_control_chars
+            CHECK (name !~ '[\x01-\x1f\x7f-\x9f]'),
     archived_at timestamptz,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
@@ -51,7 +58,10 @@ CREATE UNIQUE INDEX projects_user_name_uq ON projects(user_id, lower(name));
 CREATE TABLE tags (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    name text NOT NULL CHECK (length(name) BETWEEN 1 AND 100 AND name = btrim(name)),
+    name text NOT NULL
+        CHECK (length(name) BETWEEN 1 AND 100 AND name = btrim(name))
+        CONSTRAINT tags_name_no_control_chars
+            CHECK (name !~ '[\x01-\x1f\x7f-\x9f]'),
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (id, user_id)
@@ -64,7 +74,14 @@ CREATE TABLE time_entries (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     project_id uuid,
-    description text NOT NULL DEFAULT '',
+    -- Tab and newline are the only control characters allowed.
+    description text NOT NULL DEFAULT ''
+        CONSTRAINT time_entries_description_no_control_chars
+            CHECK (description !~ '[\x01-\x08\x0b-\x1f\x7f-\x9f]')
+        CONSTRAINT time_entries_description_trimmed
+            CHECK (description = btrim(description, E' \t\n'))
+        CONSTRAINT time_entries_description_length
+            CHECK (length(description) <= 3000),
     started_at timestamptz NOT NULL,
     stopped_at timestamptz, -- NULL = running
     created_at timestamptz NOT NULL DEFAULT now(),

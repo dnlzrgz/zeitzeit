@@ -8,9 +8,9 @@ ZeitZeit is a self-hosted personal time tracker exposed as a REST API (a small T
 
 A UI or CLI client is out of scope until after v0.1.
 
-Built so far: auth (register, login, logout) and `GET /api/v1/users/me`. The schema already has projects, tags, time entries and entry tags, but there are no endpoints for them yet.
+Built so far: auth (register, login, logout), `GET /api/v1/users/me` and project CRUD (create, list, get, update, delete). The schema already has tags, time entries and entry tags, but there are no endpoints for them yet.
 
-Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`, and the OpenAPI spec at `GET /api/v1/openapi.json`.
+Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`, `GET`/`POST /api/v1/projects`, `GET`/`PATCH`/`DELETE /api/v1/projects/{id}`, and the OpenAPI spec at `GET /api/v1/openapi.json`.
 
 ## Stack
 
@@ -33,7 +33,7 @@ src/
   db.rs          connect (pool options, per-session Postgres timeouts) and migrate (sqlx::migrate!)
   state.rs       AppState { pool, config: Arc<Config>, hasher: Hasher }
   error.rs       AppError: the single path from error to HTTP (application/problem+json)
-  extract.rs     AppJson: JSON extractor whose rejections are problem+json
+  extract.rs     AppJson: JSON extractor that accepts only JSON objects; rejections are problem+json with clean 422 details (`path: message`, no line/column)
   name.rs        Name<MAX>: single-line names parsed on deserialize (trimmed, 1..=MAX chars, no control characters)
   auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); background deletion of expired and revoked tokens (cleanup.rs); SQL (repo.rs); per-route rate limits (mod.rs)
   users/         User row and response DTO, GET /users/me, WeekStart newtype (week_start.rs), DisplayName = Name<254>
@@ -57,7 +57,7 @@ This map can go stale. If it disagrees with the code, trust the code and update 
 
 ### Module shape
 
-Each feature module has the same shape: `mod.rs` (routes as an `OpenApiRouter`, and types), `handlers.rs` (HTTP layer and `#[utoipa::path]` docs), `repo.rs` (SQL). Projects will be the first CRUD resource and the template for the rest.
+Each feature module has the same shape: `mod.rs` (routes as an `OpenApiRouter`, and types), `handlers.rs` (HTTP layer and `#[utoipa::path]` docs), `repo.rs` (SQL). Projects are the first CRUD resource and the template for the rest.
 
 ### Request path
 
@@ -65,7 +65,7 @@ Outermost first: request id (set, then propagated), trace, panic catcher, timeou
 
 ### Errors
 
-Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler.
+Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler. Unknown routes (404) and wrong methods (405, with `Allow`) are problem+json too, through the router's fallbacks. Specific conflict details come from `AppError::conflict_on(err, constraint, detail)`, which maps a unique violation of a named index to a 409 with that detail; other unique violations get the generic one.
 
 Postgres cannot store NUL (`\0`) in `text` and fails with SQLSTATE 22021. `AppError` maps that to 422 as a backstop for input that reaches a query unvalidated (the login email, for example); validated fields reject it earlier with a clearer message.
 
@@ -95,7 +95,7 @@ Expired and revoked tokens are deleted hourly (and once at startup) by a backgro
 - Scope by user: every query on user-owned data filters by `user_id`, and another user's resource is a 404. The composite foreign keys in the schema are a backstop; the code must not rely on them alone.
 - Validate in the application so error messages are useful. Keep the CHECK constraints in the migrations in sync with that validation. The database is the last line of defence, not the first.
 - Single-line names typed by people (display, project and tag names) use `Name<MAX>`, which parses and validates on deserialize, with `#[garde(skip)]` on the field. Their column gets a matching CHECK: the length, plus `!~ '[\x01-\x1f\x7f-\x9f]'` for control characters (the range starts at `\x01` because NUL cannot be stored at all). Multi-line text, such as entry descriptions, will need its own rule that allows newlines.
-- Migrations are append-only. Never edit a migration that has been applied anywhere; add a new one.
+- Until the project is published, the schema lives in the initial migration and is edited in place; after changing it, reset the dev database (remove its container and volume). Once published, migrations are append-only: never edit one that has been applied anywhere; add a new one.
 
 ### Secrets
 
@@ -117,7 +117,7 @@ Comments explain why: invariants, trade-offs, surprising choices. The existing `
 
 ## Testing
 
-- Integration tests live in `tests/`, one file per area (`health`, `register`, `login`, `logout`, `schema`). Use `#[sqlx::test]` (fresh database per test, migrations applied).
+- Integration tests live in `tests/`, one file per area (`health`, `register`, `login`, `logout`, `projects`, `router`, `schema`). Use `#[sqlx::test]` (fresh database per test, migrations applied).
 - Shared helpers are in `tests/common/mod.rs`: `test_app` (builds the router with a test `Config`), `TestClient` and `TestRequest` (`get`, `post`, `header`, `bearer`, `json`, `raw`, `send`), `seed_user`, `login`, `json_body`, `assert_problem`, and the route constants `REGISTER`, `LOGIN`, `LOGOUT`.
 - Name tests as behaviour sentences without a `test_` prefix, e.g. `duplicate_email_is_a_conflict_even_with_different_case`.
 - Test through the HTTP surface when possible. Use unit tests for pure logic (tokens, newtypes, parsing).
