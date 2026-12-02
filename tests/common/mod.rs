@@ -55,6 +55,18 @@ impl TestClient {
         self.request(Method::POST, uri)
     }
 
+    pub fn put(&self, uri: &str) -> TestRequest {
+        self.request(Method::PUT, uri)
+    }
+
+    pub fn patch(&self, uri: &str) -> TestRequest {
+        self.request(Method::PATCH, uri)
+    }
+
+    pub fn delete(&self, uri: &str) -> TestRequest {
+        self.request(Method::DELETE, uri)
+    }
+
     fn request(&self, method: Method, uri: &str) -> TestRequest {
         TestRequest {
             app: self.app.clone(),

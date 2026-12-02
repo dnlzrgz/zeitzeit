@@ -1,13 +1,57 @@
 use axum::{
     Json,
-    extract::{FromRequest, FromRequestParts, Path, Query},
+    extract::{FromRequest, FromRequestParts, Path, Query, Request},
 };
+use serde::de::DeserializeOwned;
+use serde_json::value::RawValue;
 
 use crate::error::AppError;
 
-#[derive(FromRequest)]
-#[from_request(via(Json), rejection(AppError))]
 pub struct AppJson<T>(pub T);
+
+impl<S, T> FromRequest<S> for AppJson<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = AppError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        // Content type, size and syntax are checked here, with the usual
+        // 415, 413 and 400 rejections.
+        let Json(raw) = Json::<Box<RawValue>>::from_request(req, state).await?;
+        let raw = raw.get();
+
+        if !raw.trim_start().starts_with('{') {
+            return Err(AppError::Validation(
+                "request body must be a JSON object".to_owned(),
+            ));
+        }
+
+        let mut deserializer = serde_json::Deserializer::from_str(raw);
+        serde_path_to_error::deserialize(&mut deserializer)
+            .map(AppJson)
+            .map_err(|err| AppError::Validation(json_error_detail(&err)))
+    }
+}
+
+fn json_error_detail(err: &serde_path_to_error::Error<serde_json::Error>) -> String {
+    let inner = err.inner();
+    let mut message = inner.to_string();
+    if inner.line() != 0 {
+        let suffix = format!(" at line {} column {}", inner.line(), inner.column());
+        if let Some(stripped) = message.strip_suffix(&suffix) {
+            message.truncate(stripped.len());
+        }
+    }
+
+    let path = err.path().to_string();
+    if path == "." {
+        message
+    } else {
+        format!("{path}: {message}")
+    }
+}
 
 #[derive(FromRequestParts)]
 #[from_request(via(Path), rejection(AppError))]

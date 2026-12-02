@@ -15,6 +15,18 @@ pub async fn insert(pool: &PgPool, user_id: Uuid, name: &str) -> Result<Project,
     .await
 }
 
+pub async fn find(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<Option<Project>, sqlx::Error> {
+    sqlx::query_as::<_, Project>(
+        "SELECT id, name, archived_at, created_at, updated_at
+           FROM projects
+          WHERE id = $1 AND user_id = $2",
+    )
+    .bind(id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await
+}
+
 pub async fn list(
     pool: &PgPool,
     user_id: Uuid,
@@ -38,4 +50,43 @@ pub async fn list(
     .bind(limit)
     .fetch_all(pool)
     .await
+}
+
+pub async fn update(
+    pool: &PgPool,
+    user_id: Uuid,
+    id: Uuid,
+    name: Option<&str>,
+    archived: Option<bool>,
+) -> Result<Option<Project>, sqlx::Error> {
+    sqlx::query_as::<_, Project>(
+        "UPDATE projects
+            SET name = coalesce($3, name),
+                archived_at = CASE
+                    WHEN $4::bool IS NULL THEN archived_at
+                    WHEN $4 THEN coalesce(archived_at, now())
+                    ELSE NULL
+                END
+          WHERE id = $1 AND user_id = $2
+         RETURNING id, name, archived_at, created_at, updated_at",
+    )
+    .bind(id)
+    .bind(user_id)
+    .bind(name)
+    .bind(archived)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn delete(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "DELETE FROM projects
+         WHERE id = $1 AND user_id = $2",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected() == 1)
 }

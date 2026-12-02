@@ -17,6 +17,8 @@ pub enum AppError {
     Validation(String),
     #[error("{0}")]
     Conflict(String),
+    #[error("method not allowed")]
+    MethodNotAllowed,
     #[error("authentication required")]
     Unauthorized,
     #[error("too many requests")]
@@ -44,12 +46,27 @@ pub struct ProblemDetails {
 }
 
 impl AppError {
+    /// Like the generic conversion, except that a unique violation of
+    /// `constraint` becomes a 409 with `detail` so the client can know which
+    /// field clashed.
+    pub fn conflict_on(err: sqlx::Error, constraint: &str, detail: &str) -> AppError {
+        match &err {
+            sqlx::Error::Database(cause)
+                if cause.is_unique_violation() && cause.constraint() == Some(constraint) =>
+            {
+                AppError::Conflict(detail.to_owned())
+            }
+            _ => err.into(),
+        }
+    }
+
     fn status_and_detail(&self) -> (StatusCode, String) {
         match self {
             AppError::NotFound { .. } => (StatusCode::NOT_FOUND, self.to_string()),
             AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             AppError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             AppError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
+            AppError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, self.to_string()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, self.to_string()),
             AppError::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, self.to_string()),
             AppError::Json(rejection) => {

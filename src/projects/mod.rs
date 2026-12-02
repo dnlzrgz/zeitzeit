@@ -9,10 +9,14 @@ use uuid::Uuid;
 
 use crate::{name::Name, state::AppState};
 
+pub const PATH: &str = "/api/v1/projects";
+
 pub type ProjectName = Name<200>;
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(handlers::create, handlers::list))
+    OpenApiRouter::new()
+        .routes(routes!(handlers::create, handlers::list))
+        .routes(routes!(handlers::get, handlers::update, handlers::delete))
 }
 
 #[derive(sqlx::FromRow)]
