@@ -15,7 +15,7 @@ use tracing::Level;
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
-use crate::{auth, openapi::ApiDoc, state::AppState, users};
+use crate::{auth, openapi::ApiDoc, projects, state::AppState, users};
 
 pub fn build_router(state: AppState) -> Router {
     let trace = TraceLayer::new_for_http()
@@ -41,6 +41,7 @@ pub fn build_router(state: AppState) -> Router {
         .routes(routes!(readyz))
         .nest("/api/v1/auth", auth::routes(&state.config))
         .nest("/api/v1/users", users::routes())
+        .nest("/api/v1/projects", projects::routes())
         .split_for_parts();
     let spec = Bytes::from(api.to_json().expect("OpenAPI spec serializes"));
 
