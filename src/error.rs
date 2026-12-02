@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::rejection::JsonRejection,
+    extract::rejection::{JsonRejection, PathRejection, QueryRejection},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -21,6 +21,10 @@ pub enum AppError {
     TooManyRequests,
     #[error(transparent)]
     Json(#[from] JsonRejection),
+    #[error(transparent)]
+    Path(#[from] PathRejection),
+    #[error(transparent)]
+    Query(#[from] QueryRejection),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -59,6 +63,12 @@ impl AppError {
 
                 (status, detail)
             }
+            AppError::Path(rejection) => match rejection.status() {
+                // Wrong number of params or an unsupported type.
+                status if status.is_server_error() => (status, "internal server error".to_owned()),
+                status => (status, rejection.body_text()),
+            },
+            AppError::Query(rejection) => (rejection.status(), rejection.body_text()),
             AppError::Database(err) => db_status_and_detail(err),
             AppError::Internal(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
