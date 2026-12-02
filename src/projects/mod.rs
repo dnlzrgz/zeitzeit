@@ -12,7 +12,7 @@ use crate::{name::Name, state::AppState};
 pub type ProjectName = Name<200>;
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(handlers::create))
+    OpenApiRouter::new().routes(routes!(handlers::create, handlers::list))
 }
 
 #[derive(sqlx::FromRow)]

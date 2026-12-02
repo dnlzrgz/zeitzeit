@@ -1,11 +1,13 @@
 use axum::{Json, extract::State, http::StatusCode};
 use serde::Deserialize;
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
+use uuid::Uuid;
 
 use crate::{
     auth::extractor::AuthUser,
     error::{AppError, ProblemDetails},
-    extract::AppJson,
+    extract::{AppJson, AppQuery},
+    pagination::{Page, PageParams},
     projects::{ProjectName, ProjectResponse, repo},
     state::AppState,
 };
@@ -42,4 +44,48 @@ pub async fn create(
 ) -> Result<(StatusCode, Json<ProjectResponse>), AppError> {
     let project = repo::insert(&state.pool, auth.user_id, req.name.as_str()).await?;
     Ok((StatusCode::CREATED, Json(project.into())))
+}
+
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct ListProjectsQuery {
+    /// `true`: only archived projects. `false`: only active ones. None: all.
+    archived: Option<bool>,
+}
+
+#[utoipa::path(
+    get,
+    path = "/",
+    tag = "projects",
+    security(("bearer" = [])),
+    params(ListProjectsQuery, PageParams),
+    responses(
+        (status = OK, description = "Projects ordered by name (case-insensitive)", body = Page<ProjectResponse>),
+        (status = BAD_REQUEST, description = "Invalid query parameter or cursor",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    AppQuery(query): AppQuery<ListProjectsQuery>,
+    AppQuery(page): AppQuery<PageParams>,
+) -> Result<Json<Page<ProjectResponse>>, AppError> {
+    let limit = page.limit();
+    let after = page.after::<(String, Uuid)>()?;
+
+    let rows = repo::list(
+        &state.pool,
+        auth.user_id,
+        query.archived,
+        after.as_ref(),
+        i64::from(limit) + 1,
+    )
+    .await?;
+
+    Ok(Json(Page::from_rows(rows, limit, |p| {
+        (p.name.clone(), p.id)
+    })))
 }

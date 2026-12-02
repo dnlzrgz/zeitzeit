@@ -12,6 +12,8 @@ pub enum AppError {
     #[error("{resource} not found")]
     NotFound { resource: &'static str },
     #[error("{0}")]
+    BadRequest(String),
+    #[error("{0}")]
     Validation(String),
     #[error("{0}")]
     Conflict(String),
@@ -45,6 +47,7 @@ impl AppError {
     fn status_and_detail(&self) -> (StatusCode, String) {
         match self {
             AppError::NotFound { .. } => (StatusCode::NOT_FOUND, self.to_string()),
+            AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             AppError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
             AppError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, self.to_string()),
