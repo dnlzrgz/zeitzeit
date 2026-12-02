@@ -60,6 +60,20 @@ impl AppError {
         }
     }
 
+    /// Like the generic conversion, except that a violation of the CHECK
+    /// `constraint` becomes a 422 with `detail`. For rules that compare a new
+    /// value with a stored one, so they cannot be checked before the write.
+    pub fn invalid_on(err: sqlx::Error, constraint: &str, detail: &str) -> AppError {
+        match &err {
+            sqlx::Error::Database(cause)
+                if cause.is_check_violation() && cause.constraint() == Some(constraint) =>
+            {
+                AppError::Validation(detail.to_owned())
+            }
+            _ => err.into(),
+        }
+    }
+
     fn status_and_detail(&self) -> (StatusCode, String) {
         match self {
             AppError::NotFound { .. } => (StatusCode::NOT_FOUND, self.to_string()),

@@ -9,4 +9,6 @@ pub mod pagination;
 pub mod projects;
 pub mod router;
 pub mod state;
+pub mod tags;
+pub mod time_entries;
 pub mod users;

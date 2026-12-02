@@ -88,8 +88,9 @@ CREATE TABLE time_entries (
     updated_at timestamptz NOT NULL DEFAULT now(),
     UNIQUE (id, user_id), -- FK target for time_entry_tags
 
-    -- Overlapping entries are allowed on purpose.
-    CHECK (stopped_at IS NULL OR stopped_at > started_at),
+    -- Overlapping entries are allowed.
+    CONSTRAINT time_entries_stopped_after_started
+        CHECK (stopped_at IS NULL OR stopped_at > started_at),
 
     -- Project must belong to the same user.
     FOREIGN KEY (project_id, user_id) REFERENCES projects(id, user_id) ON DELETE SET NULL (project_id)

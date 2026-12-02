@@ -4,15 +4,7 @@ use axum::{http::StatusCode, response::Response};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use common::{
-    PASSWORD, PROJECTS, TestClient, assert_problem, json_body, login, seed_user, test_app,
-};
-
-/// Seeds user and returns the session token.
-async fn token_for(app: &TestClient, pool: &PgPool, email: &str) -> String {
-    seed_user(pool, email, PASSWORD).await;
-    login(app, email, PASSWORD).await
-}
+use common::{PROJECTS, TestClient, assert_problem, json_body, test_app, token_for};
 
 /// POSTs a project and returns the response as is.
 async fn post_project(app: &TestClient, token: &str, name: &str) -> Response {

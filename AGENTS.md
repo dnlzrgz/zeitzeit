@@ -8,9 +8,9 @@ ZeitZeit is a self-hosted personal time tracker exposed as a REST API (a small T
 
 A UI or CLI client is out of scope until after v0.1.
 
-Built so far: auth (register, login, logout), `GET /api/v1/users/me` and project CRUD (create, list, get, update, delete). The schema already has tags, time entries and entry tags, but there are no endpoints for them yet.
+Built so far: auth (register, login, logout), `GET /api/v1/users/me`, project and tag CRUD (create, list, get, update, delete), and time entries: manual CRUD, a timer (start, stop, current) and a list filtered by local date range, project and tag. Reports are not built yet.
 
-Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`, `GET`/`POST /api/v1/projects`, `GET`/`PATCH`/`DELETE /api/v1/projects/{id}`, and the OpenAPI spec at `GET /api/v1/openapi.json`.
+Routes today: `GET /healthz`, `GET /readyz`, `POST /api/v1/auth/{register,login,logout}`, `GET /api/v1/users/me`, `GET`/`POST /api/v1/projects`, `GET`/`PATCH`/`DELETE /api/v1/projects/{id}`, the same five for `/api/v1/tags`, `GET`/`POST /api/v1/time-entries`, `POST /api/v1/time-entries/{start,stop}`, `GET /api/v1/time-entries/current`, `GET`/`PATCH`/`DELETE /api/v1/time-entries/{id}`, and the OpenAPI spec at `GET /api/v1/openapi.json`.
 
 ## Stack
 
@@ -33,10 +33,14 @@ src/
   db.rs          connect (pool options, per-session Postgres timeouts) and migrate (sqlx::migrate!)
   state.rs       AppState { pool, config: Arc<Config>, hasher: Hasher }
   error.rs       AppError: the single path from error to HTTP (application/problem+json)
-  extract.rs     AppJson: JSON extractor that accepts only JSON objects; rejections are problem+json with clean 422 details (`path: message`, no line/column)
+  extract.rs     AppJson: JSON extractor that accepts only JSON objects; rejections are problem+json with clean 422 details (`path: message`, no line/column). AppPath, AppQuery. `present`: PATCH deserializer (missing = unchanged, null = 422, or "clear" for `Option<Option<T>>`)
+  pagination.rs  Page and PageParams: cursor pagination shared by every list
   name.rs        Name<MAX>: single-line names parsed on deserialize (trimmed, 1..=MAX chars, no control characters)
   auth/          register, login, logout (handlers.rs); Bearer extractor AuthUser (extractor.rs); Argon2 (password.rs); token generation and hashing (tokens.rs); background deletion of expired and revoked tokens (cleanup.rs); SQL (repo.rs); per-route rate limits (mod.rs)
   users/         User row and response DTO, GET /users/me, WeekStart newtype (week_start.rs), DisplayName = Name<254>
+  projects/      Project CRUD, ProjectName = Name<200>; the template for CRUD resources
+  tags/          Tag CRUD, TagName = Name<100>
+  time_entries/  Entry CRUD, timer (start, stop, current), list filters; Description newtype (description.rs)
 migrations/      sqlx migrations (embedded at compile time)
 tests/           Integration tests, one file per area, shared helpers in tests/common/mod.rs
 docker/          Dockerfile, Dockerfile.dev and compose files (compose.yml plus dev and prod overrides)
@@ -65,7 +69,7 @@ Outermost first: request id (set, then propagated), trace, panic catcher, timeou
 
 ### Errors
 
-Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler. Unknown routes (404) and wrong methods (405, with `Allow`) are problem+json too, through the router's fallbacks. Specific conflict details come from `AppError::conflict_on(err, constraint, detail)`, which maps a unique violation of a named index to a 409 with that detail; other unique violations get the generic one.
+Every error goes through `AppError` and comes out as `application/problem+json`. 5xx details are hidden from the response and logged. Do not return bare statuses or plain-text bodies from a handler. Unknown routes (404) and wrong methods (405, with `Allow`) are problem+json too, through the router's fallbacks. Specific conflict details come from `AppError::conflict_on(err, constraint, detail)`, which maps a unique violation of a named index to a 409 with that detail; other unique violations get the generic one. `AppError::invalid_on` does the same for a named CHECK, as a 422; use it only for rules that compare a new value with a stored one (`time_entries_stopped_after_started` on PATCH and stop), and validate everything else in the application.
 
 Postgres cannot store NUL (`\0`) in `text` and fails with SQLSTATE 22021. `AppError` maps that to 422 as a backstop for input that reaches a query unvalidated (the login email, for example); validated fields reject it earlier with a clearer message.
 
@@ -94,7 +98,7 @@ Expired and revoked tokens are deleted hourly (and once at startup) by a backgro
 
 - Scope by user: every query on user-owned data filters by `user_id`, and another user's resource is a 404. The composite foreign keys in the schema are a backstop; the code must not rely on them alone.
 - Validate in the application so error messages are useful. Keep the CHECK constraints in the migrations in sync with that validation. The database is the last line of defence, not the first.
-- Single-line names typed by people (display, project and tag names) use `Name<MAX>`, which parses and validates on deserialize, with `#[garde(skip)]` on the field. Their column gets a matching CHECK: the length, plus `!~ '[\x01-\x1f\x7f-\x9f]'` for control characters (the range starts at `\x01` because NUL cannot be stored at all). Multi-line text, such as entry descriptions, will need its own rule that allows newlines.
+- Single-line names typed by people (display, project and tag names) use `Name<MAX>`, which parses and validates on deserialize, with `#[garde(skip)]` on the field. Their column gets a matching CHECK: the length, plus `!~ '[\x01-\x1f\x7f-\x9f]'` for control characters (the range starts at `\x01` because NUL cannot be stored at all). Multi-line text (entry descriptions) uses `time_entries::Description`: `\r\n` and `\r` become `\n`, trimmed, at most 3000 chars, tab and newline are the only control characters allowed; its CHECKs are in the migration.
 - Until the project is published, the schema lives in the initial migration and is edited in place; after changing it, reset the dev database (remove its container and volume). Once published, migrations are append-only: never edit one that has been applied anywhere; add a new one.
 
 ### Secrets
@@ -106,10 +110,14 @@ Tokens and passwords never appear in logs, errors or responses. Login must not r
 - Store `timestamptz`.
 - Do not mix two clocks (app `Utc::now()` vs. the database's `now()`) within one operation without a reason.
 - Watch for timezone and DST edge cases in reports.
+- The timer uses the database's `now()` for both start and stop; manual entries carry the client's times.
+- Date filters take local dates in the user's timezone and convert local midnight in SQL (`date::timestamp AT TIME ZONE users.timezone`), so 23- and 25-hour days are whole. An entry belongs to the day it started on, even if it runs past midnight.
 
 ### Concurrency
 
 Consider races, for example one running timer per user and concurrent logins. Keep blocking work off the async runtime.
+
+Time entry writes run in one transaction: the project is checked with `SELECT … FOR SHARE` (so it cannot be archived or deleted before the write commits), then the entry is written, then its tag set. Concurrent timer starts are settled by the `one_running_timer_per_user` index, not by a read first.
 
 ### Comments
 
@@ -117,8 +125,8 @@ Comments explain why: invariants, trade-offs, surprising choices. The existing `
 
 ## Testing
 
-- Integration tests live in `tests/`, one file per area (`health`, `register`, `login`, `logout`, `projects`, `router`, `schema`). Use `#[sqlx::test]` (fresh database per test, migrations applied).
-- Shared helpers are in `tests/common/mod.rs`: `test_app` (builds the router with a test `Config`), `TestClient` and `TestRequest` (`get`, `post`, `header`, `bearer`, `json`, `raw`, `send`), `seed_user`, `login`, `json_body`, `assert_problem`, and the route constants `REGISTER`, `LOGIN`, `LOGOUT`.
+- Integration tests live in `tests/`, one file per area (`health`, `register`, `login`, `logout`, `projects`, `tags`, `time_entries`, `router`, `schema`). Use `#[sqlx::test]` (fresh database per test, migrations applied).
+- Shared helpers are in `tests/common/mod.rs`: `test_app` (builds the router with a test `Config`), `TestClient` and `TestRequest` (`get`, `post`, `header`, `bearer`, `json`, `raw`, `send`), `seed_user`, `login`, `token_for` (seed and log in), `json_body`, `assert_problem`, and the route constants `REGISTER`, `LOGIN`, `LOGOUT`, `PROJECTS`, `TAGS`, `TIME_ENTRIES`.
 - Name tests as behaviour sentences without a `test_` prefix, e.g. `duplicate_email_is_a_conflict_even_with_different_case`.
 - Test through the HTTP surface when possible. Use unit tests for pure logic (tokens, newtypes, parsing).
 - For each endpoint, cover: the happy path, validation failures, auth failures, cross-user isolation, conflicts and not-found, boundary values, and the exact problem+json shape of each error.

@@ -2,7 +2,7 @@ use axum::{
     Json,
     extract::{FromRequest, FromRequestParts, Path, Query, Request},
 };
-use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::value::RawValue;
 
 use crate::error::AppError;
@@ -51,6 +51,17 @@ fn json_error_detail(err: &serde_path_to_error::Error<serde_json::Error>) -> Str
     } else {
         format!("{path}: {message}")
     }
+}
+
+/// For PATCH fields, with `#[serde(default, deserialize_with = "present")]`:
+/// missing means "leave unchanged" (`None`). Plain `Option<T>` would also
+/// read null as missing. With this, null is rejected for `Option<T>` fields
+pub fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(FromRequestParts)]

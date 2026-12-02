@@ -27,6 +27,8 @@ pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
 pub const LOGOUT: &str = "/api/v1/auth/logout";
 pub const PROJECTS: &str = "/api/v1/projects";
+pub const TAGS: &str = "/api/v1/tags";
+pub const TIME_ENTRIES: &str = "/api/v1/time-entries";
 
 pub const PASSWORD: &str = "correct horse battery";
 
@@ -158,6 +160,12 @@ pub async fn login(app: &TestClient, email: &str, password: &str) -> String {
 
     assert_eq!(res.status(), StatusCode::OK);
     json_body(res).await["token"].as_str().unwrap().to_owned()
+}
+
+/// Seeds a user and returns a session token.
+pub async fn token_for(app: &TestClient, pool: &PgPool, email: &str) -> String {
+    seed_user(pool, email, PASSWORD).await;
+    login(app, email, PASSWORD).await
 }
 
 pub async fn json_body(res: Response) -> Value {

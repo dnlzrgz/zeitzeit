@@ -3,14 +3,14 @@ use axum::{
     extract::State,
     http::{StatusCode, header},
 };
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::{
     auth::extractor::AuthUser,
     error::{AppError, ProblemDetails},
-    extract::{AppJson, AppPath, AppQuery},
+    extract::{AppJson, AppPath, AppQuery, present},
     pagination::{Page, PageParams},
     projects::{self, ProjectName, ProjectResponse, repo},
     state::AppState,
@@ -145,16 +145,6 @@ pub async fn list(
     Ok(Json(Page::from_rows(rows, limit, |p| {
         (p.name.clone(), p.id)
     })))
-}
-
-/// Missing means "leave unchanged"; null is rejected because neither field
-/// can be cleared. `Option<T>` only would read null as missing.
-fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Deserialize, ToSchema)]
