@@ -106,7 +106,8 @@ pub async fn get(
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListProjectsQuery {
-    /// `true`: only archived projects. `false`: only active ones. None: all.
+    /// `true` lists only archived projects and `false` only active ones. Omit
+    /// it to list all.
     archived: Option<bool>,
 }
 
@@ -166,7 +167,7 @@ pub struct UpdateProjectRequest {
     params(("id" = Uuid, Path, description = "Project id")),
     request_body = UpdateProjectRequest,
     responses(
-        (status = OK, description = "Project updated; omitted fields are unchanged", body = ProjectResponse),
+        (status = OK, description = "Project updated. Omitted fields are unchanged", body = ProjectResponse),
         (status = BAD_REQUEST, description = "Malformed JSON or invalid id",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
@@ -208,7 +209,7 @@ pub async fn update(
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Project id")),
     responses(
-        (status = NO_CONTENT, description = "Project deleted; its time entries are kept without a project"),
+        (status = NO_CONTENT, description = "Project deleted. Its time entries are kept without a project"),
         (status = BAD_REQUEST, description = "The id is not a valid UUID",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",

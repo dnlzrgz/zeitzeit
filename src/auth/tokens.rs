@@ -9,7 +9,7 @@ const TOKEN_BYTES: usize = 32;
 pub struct NewToken {
     /// Sent to the client once, never stored.
     pub plaintext: String,
-    /// Stored in `auth_tokens.token_hash`
+    /// Stored in `auth_tokens.token_hash`.
     pub hash: [u8; 32],
 }
 
@@ -23,8 +23,8 @@ pub fn generate() -> Result<NewToken, AppError> {
     Ok(NewToken { plaintext, hash })
 }
 
-/// Hashes the token string exactly as the client sends it back so the extractor
-/// never has to decode base64.
+/// Hashes the token string as the client sends it, so the extractor never
+/// decodes base64.
 pub fn token_hash(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }

@@ -72,7 +72,7 @@ impl TestClient {
     fn request(&self, method: Method, uri: &str) -> TestRequest {
         TestRequest {
             app: self.app.clone(),
-            // Rate limiter keys
+            // A new client IP per request, so the rate limiter never triggers.
             builder: Request::builder()
                 .method(method)
                 .uri(uri)
@@ -104,7 +104,6 @@ impl TestRequest {
         self.raw("application/json", body.to_string())
     }
 
-    /// Arbitrary content type and body.
     pub fn raw(self, content_type: &str, body: String) -> Self {
         Self {
             builder: self.builder.header(header::CONTENT_TYPE, content_type),
@@ -150,7 +149,7 @@ fn fixture_hash(password: &str) -> String {
         .to_string()
 }
 
-/// Logs in through the real endpoint and returns session token.
+/// Logs in through the real endpoint and returns the session token.
 pub async fn login(app: &TestClient, email: &str, password: &str) -> String {
     let res = app
         .post(LOGIN)

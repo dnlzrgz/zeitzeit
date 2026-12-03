@@ -46,9 +46,8 @@ pub struct ProblemDetails {
 }
 
 impl AppError {
-    /// Like the generic conversion, except that a unique violation of
-    /// `constraint` becomes a 409 with `detail` so the client can know which
-    /// field clashed.
+    /// Like `From<sqlx::Error>`, but a unique violation of `constraint`
+    /// becomes a 409 with `detail`.
     pub fn conflict_on(err: sqlx::Error, constraint: &str, detail: &str) -> AppError {
         match &err {
             sqlx::Error::Database(cause)
@@ -60,9 +59,9 @@ impl AppError {
         }
     }
 
-    /// Like the generic conversion, except that a violation of the CHECK
-    /// `constraint` becomes a 422 with `detail`. For rules that compare a new
-    /// value with a stored one, so they cannot be checked before the write.
+    /// Like `conflict_on`, for a CHECK `constraint` and a 422. Only for rules
+    /// that compare a new value with a stored one, which can't be checked
+    /// before the write.
     pub fn invalid_on(err: sqlx::Error, constraint: &str, detail: &str) -> AppError {
         match &err {
             sqlx::Error::Database(cause)
@@ -122,8 +121,7 @@ fn db_status_and_detail(err: &sqlx::Error) -> (StatusCode, String) {
         sqlx::Error::Database(cause) if cause.is_unique_violation() => {
             (StatusCode::CONFLICT, "resource already exists")
         }
-        // 404 rather than 409: a foreign id belongs to someone else and the
-        // client should not learn whether it exists or not.
+        // 404, so the client can't tell whether another user's id exists.
         sqlx::Error::Database(cause) if cause.is_foreign_key_violation() => {
             (StatusCode::NOT_FOUND, "resource not found")
         }
@@ -162,7 +160,6 @@ impl IntoResponse for AppError {
             HeaderValue::from_static("application/problem+json"),
         );
 
-        // Tell clients to back off instead of retrying immediately.
         if status == StatusCode::SERVICE_UNAVAILABLE {
             response
                 .headers_mut()

@@ -31,7 +31,7 @@ pub struct RegisterRequest {
     #[garde(length(chars, min = 10, max = 128))]
     #[schema(format = Password, min_length = 10, max_length = 128)]
     password: String,
-    /// IANA timezone name. Reports are computed in this timezone.
+    /// IANA timezone name, like `Europe/Madrid`. Date filters use it.
     #[serde(default = "default_timezone")]
     #[garde(custom(valid_timezone))]
     #[schema(default = "UTC", example = "Europe/Madrid")]
@@ -144,7 +144,7 @@ pub async fn login(
     let stored = user.as_ref().map(|u| u.password_hash.clone());
     let password_ok = state.hasher.verify(req.password, stored).await?;
 
-    // Unknown email or wrong password produce same response.
+    // Unknown email and wrong password get the same response.
     let user = user.filter(|_| password_ok).ok_or(AppError::Unauthorized)?;
 
     let expires_at = Utc::now()

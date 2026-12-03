@@ -9,11 +9,11 @@ use crate::error::AppError;
 const DEFAULT_LIMIT: u32 = 20;
 const MAX_LIMIT: u32 = 100;
 
-/// A single page of a list. Every list returns this shape.
+/// One page of a list.
 #[derive(Serialize, ToSchema)]
 pub struct Page<T> {
     pub items: Vec<T>,
-    /// Pass as `?cursor=` to get the next page. `null` on last page.
+    /// Pass as `?cursor=` to get the next page. `null` on the last page.
     pub next_cursor: Option<String>,
 }
 
@@ -31,15 +31,15 @@ impl PageParams {
         self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
     }
 
-    /// Decode cursor into the key of the last row of the previous page.
+    /// Decodes the cursor into the key of the last row of the previous page.
     pub fn after<K: DeserializeOwned>(&self) -> Result<Option<K>, AppError> {
         self.cursor.as_deref().map(decode).transpose()
     }
 }
 
 impl<T> Page<T> {
-    /// Builds a page from up to `limit + 1` rows. Extra row is not returned, only
-    /// shows that a next page exists.
+    /// Builds a page from up to `limit + 1` rows. The extra row only signals that
+    /// a next page exists.
     pub fn from_rows<R, K: Serialize>(mut rows: Vec<R>, limit: u32, key: impl Fn(&R) -> K) -> Self
     where
         T: From<R>,

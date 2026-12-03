@@ -125,7 +125,6 @@ async fn list_filters_by_archived_and_shows_only_own_projects(pool: PgPool) {
     create_project(&app, &ada, "Active").await;
     create_project(&app, &ada, "Old").await;
     create_project(&app, &bob, "Bob's").await;
-    // No archive endpoint yet.
     sqlx::query("UPDATE projects SET archived_at = now() WHERE name = 'Old'")
         .execute(&pool)
         .await
@@ -192,7 +191,7 @@ async fn another_users_project_is_not_found(pool: PgPool) {
         .await;
     let missing = assert_problem(res, StatusCode::NOT_FOUND, "nonexistent project").await;
 
-    // Identical bodies: One user cannot tell whether another's id exists.
+    // Identical bodies, so one user can't tell whether another's id exists.
     assert_eq!(foreign, missing);
 }
 
@@ -214,7 +213,6 @@ async fn delete_removes_the_project_and_keeps_its_entries(pool: PgPool) {
     let app = test_app(pool.clone());
     let token = token_for(&app, &pool, "ada@example.com").await;
     let id = create_project(&app, &token, "ZeitZeit").await;
-    // No time entry endpoints yet.
     sqlx::query(
         "INSERT INTO time_entries (user_id, project_id, started_at, stopped_at)
          SELECT user_id, id, now() - interval '1 hour', now()
@@ -274,7 +272,7 @@ async fn update_renames_and_archives_keeping_the_first_archived_at(pool: PgPool)
     assert_eq!(archived["archived"], true);
     assert!(archived["archived_at"].is_string());
 
-    // Archiving again is a no-op: neither timestamp moves.
+    // Archiving again is a no-op. Neither timestamp moves.
     let res = patch_project(&app, &token, &id, &json!({ "archived": true })).await;
     assert_eq!(res.status(), StatusCode::OK);
     let again = json_body(res).await;
@@ -314,7 +312,7 @@ async fn invalid_updates_are_rejected_and_change_nothing(pool: PgPool) {
     let cases = [
         ("null name", json!({ "name": null })),
         ("null archived", json!({ "archived": null })),
-        // Name rules are covered on create; one case shows PATCH applies them.
+        // Name rules are covered on create. One case shows that PATCH applies them.
         ("blank name", json!({ "name": "   " })),
         ("unknown field", json!({ "color": "red" })),
     ];
@@ -364,7 +362,7 @@ async fn array_bodies_are_rejected_and_change_nothing(pool: PgPool) {
     let id = create_project(&app, &token, "ZeitZeit").await;
     let before = get_project(&app, &token, &id).await;
 
-    // serde would fill the struct by position: name "X", archived true.
+    // serde would fill the struct by position, with name "X" and archived true.
     let res = patch_project(&app, &token, &id, &json!(["X", true])).await;
     let body = assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "array body").await;
     assert_eq!(body["detail"], "request body must be a JSON object");

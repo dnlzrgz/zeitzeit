@@ -53,9 +53,9 @@ pub struct NewEntry<'a> {
     pub description: &'a str,
     /// Duplicates count once.
     pub tag_ids: &'a [Uuid],
-    /// `None`: the database's `now()`, for timers.
+    /// `None` means the database's `now()`, for timers.
     pub started_at: Option<DateTime<Utc>>,
-    /// `None`: running.
+    /// `None` while running.
     pub stopped_at: Option<DateTime<Utc>>,
 }
 
@@ -240,7 +240,7 @@ pub struct Changes<'a> {
     /// `Some(None)` removes the project.
     pub project_id: Option<Option<Uuid>>,
     pub description: Option<&'a str>,
-    /// Replaces the whole tag set; duplicates count once.
+    /// Replaces the whole tag set. Duplicates count once.
     pub tag_ids: Option<&'a [Uuid]>,
     pub started_at: Option<DateTime<Utc>>,
     pub stopped_at: Option<DateTime<Utc>>,
@@ -265,8 +265,7 @@ pub async fn update(
     let Some(old_project) = update_row(&mut tx, user_id, id, changes).await? else {
         return Ok(None);
     };
-    // An entry may stay on a project archived after it was written; it may
-    // not move onto one.
+    // Entries can stay on a project archived later, but can't move onto one.
     if archived && old_project != new_project {
         return Err(WriteError::ProjectArchived);
     }

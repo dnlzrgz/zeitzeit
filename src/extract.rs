@@ -53,9 +53,10 @@ fn json_error_detail(err: &serde_path_to_error::Error<serde_json::Error>) -> Str
     }
 }
 
-/// For PATCH fields, with `#[serde(default, deserialize_with = "present")]`:
-/// missing means "leave unchanged" (`None`). Plain `Option<T>` would also
-/// read null as missing. With this, null is rejected for `Option<T>` fields
+/// Tells a missing PATCH field apart from `null`. Use it with
+/// `#[serde(default, deserialize_with = "present")]`. A missing field is
+/// `None` (unchanged). `null` is rejected for an `Option<T>` field and is
+/// `Some(None)` (clear) for an `Option<Option<T>>` field.
 pub fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,

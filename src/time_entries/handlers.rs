@@ -17,7 +17,6 @@ use crate::{
     time_entries::{self, Description, TimeEntry, TimeEntryResponse, repo},
 };
 
-/// The partial unique index that allows one running entry per user.
 const ONE_RUNNING: &str = "one_running_timer_per_user";
 /// The CHECK `stopped_at IS NULL OR stopped_at > started_at`.
 const STOPPED_AFTER_STARTED: &str = "time_entries_stopped_after_started";
@@ -63,7 +62,7 @@ pub struct CreateTimeEntryRequest {
     /// One of the user's active projects, or `null` for none.
     #[serde(default)]
     project_id: Option<Uuid>,
-    /// Multi-line. Trimmed; `\r\n` and `\r` become `\n`. Defaults to `""`.
+    /// Multi-line and trimmed. `\r\n` and `\r` become `\n`. Defaults to `""`.
     #[serde(default)]
     #[schema(value_type = String, max_length = 3000, pattern = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$")]
     description: Description,
@@ -127,7 +126,7 @@ pub struct StartTimerRequest {
     /// One of the user's active projects, or `null` for none.
     #[serde(default)]
     project_id: Option<Uuid>,
-    /// Multi-line. Trimmed; `\r\n` and `\r` become `\n`. Defaults to `""`.
+    /// Multi-line and trimmed. `\r\n` and `\r` become `\n`. Defaults to `""`.
     #[serde(default)]
     #[schema(value_type = String, max_length = 3000, pattern = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$")]
     description: Description,
@@ -263,8 +262,8 @@ pub async fn get(
     Ok(Json(entry.into()))
 }
 
-/// Dates outside this range are rejected: Postgres cannot turn every date
-/// chrono parses into a timestamp.
+/// Postgres can't turn every date chrono parses into a timestamp, so dates
+/// outside this range are rejected.
 const MIN_DATE: NaiveDate = NaiveDate::from_ymd_opt(1, 1, 1).unwrap();
 const MAX_DATE: NaiveDate = NaiveDate::from_ymd_opt(9999, 12, 31).unwrap();
 
@@ -346,11 +345,11 @@ pub struct UpdateTimeEntryRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<Uuid>)]
     project_id: Option<Option<Uuid>>,
-    /// Multi-line. Trimmed; `\r\n` and `\r` become `\n`. `""` clears it.
+    /// Multi-line and trimmed. `\r\n` and `\r` become `\n`. `""` clears it.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, max_length = 3000, pattern = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$")]
     description: Option<Description>,
-    /// Replaces the whole tag set; `[]` removes every tag.
+    /// Replaces the whole tag set. `[]` removes every tag.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Vec<Uuid>)]
     tag_ids: Option<Vec<Uuid>>,
@@ -371,7 +370,7 @@ pub struct UpdateTimeEntryRequest {
     params(("id" = Uuid, Path, description = "Time entry id")),
     request_body = UpdateTimeEntryRequest,
     responses(
-        (status = OK, description = "Time entry updated; omitted fields are unchanged", body = TimeEntryResponse),
+        (status = OK, description = "Time entry updated. Omitted fields are unchanged", body = TimeEntryResponse),
         (status = BAD_REQUEST, description = "Malformed JSON or invalid id",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",

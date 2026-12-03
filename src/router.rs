@@ -72,7 +72,7 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Liveness: the process is up. Does not touch the database.
+/// Liveness probe. Doesn't touch the database.
 #[utoipa::path(
     get,
     path = "/healthz",
@@ -86,7 +86,7 @@ async fn healthz() -> &'static str {
     "ok"
 }
 
-/// Readiness: the database is ready.
+/// Readiness probe. Checks the database.
 #[utoipa::path(
     get,
     path = "/readyz",

@@ -536,7 +536,7 @@ async fn list_pages_newest_first_and_filters_by_project_and_tag(pool: PgPool) {
 }
 
 /// Europe/Madrid moves from +01:00 to +02:00 at 02:00 on 2026-03-29, so that
-/// local day lasts 23 hours: 2026-03-28T23:00Z to 2026-03-29T22:00Z.
+/// local day lasts 23 hours, from 2026-03-28T23:00Z to 2026-03-29T22:00Z.
 #[sqlx::test]
 async fn date_filters_use_local_days_across_dst_and_midnight(pool: PgPool) {
     let app = test_app(pool.clone());
@@ -547,7 +547,7 @@ async fn date_filters_use_local_days_across_dst_and_midnight(pool: PgPool) {
         .unwrap();
 
     for (description, started_at, stopped_at) in [
-        // 23:30 local on the 28th, running past midnight: counts on the 28th.
+        // 23:30 local on the 28th, running past midnight. Counts on the 28th.
         (
             "28th, crossing midnight",
             "2026-03-28T22:30:00Z",

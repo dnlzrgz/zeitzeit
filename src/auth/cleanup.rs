@@ -8,7 +8,8 @@ use super::repo;
 /// How often expired or revoked tokens are removed.
 const PERIOD: Duration = Duration::from_secs(60 * 60);
 
-/// Starts token cleanup loop.
+/// Deletes expired and revoked tokens at startup and then every hour. Abort
+/// the handle before closing the pool.
 pub fn spawn(pool: PgPool) -> JoinHandle<()> {
     tokio::spawn(async move {
         let mut interval = time::interval(PERIOD);

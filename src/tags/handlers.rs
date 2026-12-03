@@ -152,7 +152,7 @@ pub struct UpdateTagRequest {
     params(("id" = Uuid, Path, description = "Tag id")),
     request_body = UpdateTagRequest,
     responses(
-        (status = OK, description = "Tag updated; an omitted name is unchanged", body = TagResponse),
+        (status = OK, description = "Tag updated. An omitted name is unchanged", body = TagResponse),
         (status = BAD_REQUEST, description = "Malformed JSON or invalid id",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",

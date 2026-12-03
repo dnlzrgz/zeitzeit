@@ -24,7 +24,7 @@ CREATE TABLE users (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Auth tokens (web sessions & personal API tokens)
+-- Auth tokens (sessions and personal API tokens)
 CREATE TABLE auth_tokens (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -98,10 +98,10 @@ CREATE TABLE time_entries (
 
 CREATE INDEX time_entries_user_started_idx ON time_entries(user_id, started_at);
 
--- ONE running timer per user, enforced in the database.
+-- At most one running timer per user.
 CREATE UNIQUE INDEX one_running_timer_per_user ON time_entries(user_id) WHERE stopped_at IS NULL;
 
--- Entries + Tags
+-- Tags on time entries
 CREATE TABLE time_entry_tags (
     time_entry_id uuid NOT NULL,
     tag_id uuid NOT NULL,
