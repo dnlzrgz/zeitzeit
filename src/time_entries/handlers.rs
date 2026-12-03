@@ -3,7 +3,7 @@ use axum::{
     extract::State,
     http::{StatusCode, header},
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
@@ -21,6 +21,30 @@ const ONE_RUNNING: &str = "one_running_timer_per_user";
 /// The CHECK `stopped_at IS NULL OR stopped_at > started_at`.
 const STOPPED_AFTER_STARTED: &str = "time_entries_stopped_after_started";
 const STOPPED_AFTER_STARTED_DETAIL: &str = "stopped_at must be after started_at";
+
+/// Postgres can't store every date chrono parses, and chrono writes years
+/// past 9999 in a form that isn't RFC 3339, so years outside this range are
+/// rejected. Timestamps are checked by their UTC year.
+const MIN_YEAR: i32 = 1;
+const MAX_YEAR: i32 = 9999;
+
+fn in_range(timestamp: DateTime<Utc>) -> bool {
+    (MIN_YEAR..=MAX_YEAR).contains(&timestamp.year())
+}
+
+/// Returns a 422 for the first given timestamp outside the range.
+fn check_range(fields: [(&str, Option<DateTime<Utc>>); 2]) -> Result<(), AppError> {
+    for (field, timestamp) in fields {
+        if let Some(timestamp) = timestamp
+            && !in_range(timestamp)
+        {
+            return Err(AppError::Validation(format!(
+                "{field} must be in the years {MIN_YEAR} to {MAX_YEAR} (UTC)"
+            )));
+        }
+    }
+    Ok(())
+}
 
 fn not_found() -> AppError {
     AppError::NotFound {
@@ -69,8 +93,10 @@ pub struct CreateTimeEntryRequest {
     /// The entry's tags. Duplicates count once.
     #[serde(default)]
     tag_ids: Vec<Uuid>,
+    /// Years 1 to 9999 in UTC.
     started_at: DateTime<Utc>,
-    /// Must be after `started_at`. Running entries come from `POST /start`.
+    /// Must be after `started_at`. Years 1 to 9999 in UTC. Running entries come
+    /// from `POST /start`.
     stopped_at: DateTime<Utc>,
 }
 
@@ -100,6 +126,10 @@ pub async fn create(
     auth: AuthUser,
     AppJson(req): AppJson<CreateTimeEntryRequest>,
 ) -> Result<Created, AppError> {
+    check_range([
+        ("started_at", Some(req.started_at)),
+        ("stopped_at", Some(req.stopped_at)),
+    ])?;
     if req.stopped_at <= req.started_at {
         return Err(AppError::Validation(
             STOPPED_AFTER_STARTED_DETAIL.to_owned(),
@@ -262,11 +292,6 @@ pub async fn get(
     Ok(Json(entry.into()))
 }
 
-/// Postgres can't turn every date chrono parses into a timestamp, so dates
-/// outside this range are rejected.
-const MIN_DATE: NaiveDate = NaiveDate::from_ymd_opt(1, 1, 1).unwrap();
-const MAX_DATE: NaiveDate = NaiveDate::from_ymd_opt(9999, 12, 31).unwrap();
-
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct ListTimeEntriesQuery {
@@ -304,9 +329,9 @@ pub async fn list(
     AppQuery(page): AppQuery<PageParams>,
 ) -> Result<Json<Page<TimeEntryResponse>>, AppError> {
     for date in [query.from, query.to].into_iter().flatten() {
-        if !(MIN_DATE..=MAX_DATE).contains(&date) {
+        if !(MIN_YEAR..=MAX_YEAR).contains(&date.year()) {
             return Err(AppError::BadRequest(format!(
-                "dates must be between {MIN_DATE} and {MAX_DATE}"
+                "dates must be in the years {MIN_YEAR} to {MAX_YEAR}"
             )));
         }
     }
@@ -318,6 +343,9 @@ pub async fn list(
 
     let limit = page.limit();
     let after = page.after::<(DateTime<Utc>, Uuid)>()?;
+    if after.is_some_and(|(started_at, _)| !in_range(started_at)) {
+        return Err(AppError::BadRequest("invalid cursor".to_owned()));
+    }
     let filter = repo::Filter {
         from: query.from,
         to: query.to,
@@ -353,10 +381,12 @@ pub struct UpdateTimeEntryRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Vec<Uuid>)]
     tag_ids: Option<Vec<Uuid>>,
+    /// Years 1 to 9999 in UTC.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = DateTime<Utc>)]
     started_at: Option<DateTime<Utc>>,
-    /// Setting it stops a running entry. It cannot be cleared.
+    /// Setting it stops a running entry. It cannot be cleared. Years 1 to 9999
+    /// in UTC.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = DateTime<Utc>)]
     stopped_at: Option<DateTime<Utc>>,
@@ -389,6 +419,11 @@ pub async fn update(
     AppPath(id): AppPath<Uuid>,
     AppJson(req): AppJson<UpdateTimeEntryRequest>,
 ) -> Result<Json<TimeEntryResponse>, AppError> {
+    check_range([
+        ("started_at", req.started_at),
+        ("stopped_at", req.stopped_at),
+    ])?;
+
     let changes = repo::Changes {
         project_id: req.project_id,
         description: req.description.as_ref().map(Description::as_str),

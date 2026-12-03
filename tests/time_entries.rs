@@ -1,6 +1,7 @@
 mod common;
 
 use axum::{http::StatusCode, response::Response};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -172,6 +173,18 @@ async fn invalid_entries_are_rejected_and_not_stored(pool: PgPool) {
             entry("2026-01-05T09:00:00Z", "2026-01-05T08:00:00Z"),
         ),
         (
+            "signed year",
+            entry("-9000-01-01T00:00:00Z", "2026-01-05T10:00:00Z"),
+        ),
+        (
+            "five-digit year",
+            entry("2026-01-05T09:00:00Z", "+10000-01-01T00:00:00Z"),
+        ),
+        (
+            "year 10000 in UTC",
+            entry("2026-01-05T09:00:00Z", "9999-12-31T23:00:00-05:00"),
+        ),
+        (
             "control character in description",
             json!({ "description": "a\u{7}b", "started_at": "2026-01-05T09:00:00Z",
                     "stopped_at": "2026-01-05T10:00:00Z" }),
@@ -183,6 +196,22 @@ async fn invalid_entries_are_rejected_and_not_stored(pool: PgPool) {
     }
 
     assert_eq!(count_entries(&pool).await, 0);
+}
+
+#[sqlx::test]
+async fn the_first_and_last_instants_of_the_year_range_are_stored_unchanged(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+
+    let created = create_entry(
+        &app,
+        &token,
+        &entry("0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999999Z"),
+    )
+    .await;
+
+    assert_eq!(created["started_at"], "0001-01-01T00:00:00Z");
+    assert_eq!(created["stopped_at"], "9999-12-31T23:59:59.999999Z");
 }
 
 #[sqlx::test]
@@ -421,6 +450,18 @@ async fn update_changes_only_the_given_fields_and_can_clear_project_and_tags(poo
             "stopped before started",
             json!({ "started_at": "2026-01-05T12:00:00Z" }),
         ),
+        (
+            "signed year",
+            json!({ "started_at": "-9000-01-01T00:00:00Z" }),
+        ),
+        (
+            "year 0 in UTC",
+            json!({ "started_at": "0001-01-01T00:30:00+01:00" }),
+        ),
+        (
+            "five-digit year",
+            json!({ "stopped_at": "+10000-01-01T00:00:00Z" }),
+        ),
     ];
     for (case, body) in cases {
         let res = patch_entry(&app, &token, id, &body).await;
@@ -612,5 +653,26 @@ async fn list_rejects_reversed_or_unrepresentable_date_ranges(pool: PgPool) {
             .send()
             .await;
         assert_problem(res, StatusCode::BAD_REQUEST, query).await;
+    }
+}
+
+#[sqlx::test]
+async fn list_rejects_a_cursor_outside_the_year_range(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let cursor = |started_at: &str| {
+        let key = json!([started_at, "00000000-0000-0000-0000-000000000000"]);
+        URL_SAFE_NO_PAD.encode(key.to_string())
+    };
+    let get = |started_at: &str| {
+        app.get(&format!("{TIME_ENTRIES}?cursor={}", cursor(started_at)))
+            .bearer(&token)
+            .send()
+    };
+
+    assert_eq!(get("2026-01-05T09:00:00Z").await.status(), StatusCode::OK);
+    for started_at in ["-9000-01-01T00:00:00Z", "+10000-01-01T00:00:00Z"] {
+        let res = get(started_at).await;
+        assert_problem(res, StatusCode::BAD_REQUEST, started_at).await;
     }
 }
