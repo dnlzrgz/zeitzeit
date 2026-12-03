@@ -98,6 +98,9 @@ CREATE TABLE time_entries (
 
 CREATE INDEX time_entries_user_started_idx ON time_entries(user_id, started_at);
 
+-- For ON DELETE SET NULL when a project is deleted, and the project filter.
+CREATE INDEX time_entries_project_idx ON time_entries(project_id, user_id);
+
 -- At most one running timer per user.
 CREATE UNIQUE INDEX one_running_timer_per_user ON time_entries(user_id) WHERE stopped_at IS NULL;
 
@@ -111,6 +114,10 @@ CREATE TABLE time_entry_tags (
     FOREIGN KEY (time_entry_id, user_id) REFERENCES time_entries(id, user_id) ON DELETE CASCADE,
     FOREIGN KEY (tag_id, user_id) REFERENCES tags(id, user_id) ON DELETE CASCADE
 );
+
+-- For ON DELETE CASCADE when a tag is deleted. The primary key leads with
+-- time_entry_id.
+CREATE INDEX time_entry_tags_tag_idx ON time_entry_tags(tag_id, user_id);
 
 -- updated_at triggers
 CREATE TRIGGER users_set_updated_at BEFORE UPDATE ON users
