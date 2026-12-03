@@ -1,7 +1,11 @@
 mod common;
 
-use axum::http::{StatusCode, header};
+use axum::{
+    http::{StatusCode, header},
+    response::IntoResponse,
+};
 use sqlx::PgPool;
+use zeitzeit::error::AppError;
 
 use common::{PROJECTS, assert_problem, test_app};
 
@@ -29,4 +33,21 @@ async fn wrong_methods_are_problem_json_405s_with_an_allow_header(pool: PgPool) 
     assert!(allow.contains("PATCH"), "Allow was {allow:?}");
     let body = assert_problem(res, StatusCode::METHOD_NOT_ALLOWED, "PUT").await;
     assert_eq!(body["detail"], "method not allowed");
+}
+
+#[sqlx::test]
+async fn transient_database_errors_are_503s_with_retry_after(pool: PgPool) {
+    // lock_timeout, statement_timeout and deadlock, raised by Postgres itself.
+    for sql in [
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '55P03'; END $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '57014'; END $$",
+        "DO $$ BEGIN RAISE EXCEPTION USING ERRCODE = '40P01'; END $$",
+    ] {
+        let err = sqlx::query(sql).execute(&pool).await.unwrap_err();
+
+        let res = AppError::from(err).into_response();
+        assert_eq!(res.headers()[header::RETRY_AFTER], "2", "{sql}");
+        let body = assert_problem(res, StatusCode::SERVICE_UNAVAILABLE, sql).await;
+        assert_eq!(body["detail"], "service temporarily unavailable");
+    }
 }

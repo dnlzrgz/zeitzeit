@@ -118,6 +118,15 @@ fn db_status_and_detail(err: &sqlx::Error) -> (StatusCode, String) {
             StatusCode::SERVICE_UNAVAILABLE,
             "service temporarily unavailable",
         ),
+        // lock_timeout, statement_timeout and deadlock. Retrying can succeed.
+        sqlx::Error::Database(cause)
+            if matches!(cause.code().as_deref(), Some("55P03" | "57014" | "40P01")) =>
+        {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service temporarily unavailable",
+            )
+        }
         sqlx::Error::Database(cause) if cause.is_unique_violation() => {
             (StatusCode::CONFLICT, "resource already exists")
         }

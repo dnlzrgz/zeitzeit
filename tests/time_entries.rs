@@ -1,9 +1,13 @@
 mod common;
 
-use axum::{http::StatusCode, response::Response};
+use axum::{
+    http::{StatusCode, header},
+    response::Response,
+};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
-use sqlx::PgPool;
+use sqlx::{PgPool, postgres::PgPoolOptions};
+use uuid::Uuid;
 
 use common::{
     PROJECTS, TAGS, TIME_ENTRIES, TestClient, assert_problem, json_body, test_app, token_for,
@@ -675,4 +679,34 @@ async fn list_rejects_a_cursor_outside_the_year_range(pool: PgPool) {
         let res = get(started_at).await;
         assert_problem(res, StatusCode::BAD_REQUEST, started_at).await;
     }
+}
+
+#[sqlx::test]
+async fn a_project_locked_past_the_lock_timeout_is_a_503(pool: PgPool) {
+    // The test pool has none of the app's timeouts.
+    let options = (*pool.connect_options())
+        .clone()
+        .options([("lock_timeout", "100")]);
+    let app_pool = PgPoolOptions::new().connect_with(options).await.unwrap();
+    let app = test_app(app_pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let project = create_project(&app, &token, "ZeitZeit").await;
+
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM projects WHERE id = $1 FOR UPDATE")
+        .bind(project.parse::<Uuid>().unwrap())
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+
+    let mut body = entry("2026-01-05T09:00:00Z", "2026-01-05T10:00:00Z");
+    body["project_id"] = json!(project);
+    let res = post_entry(&app, &token, &body).await;
+    assert_eq!(res.headers()[header::RETRY_AFTER], "2");
+    assert_problem(res, StatusCode::SERVICE_UNAVAILABLE, "locked project").await;
+
+    lock.rollback().await.unwrap();
+    assert_eq!(count_entries(&pool).await, 0);
+    // sqlx::test can't drop the database while this pool holds connections.
+    app_pool.close().await;
 }
