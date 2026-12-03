@@ -63,6 +63,8 @@ This map can go stale. If it disagrees with the code, trust the code and update 
 
 Each feature module has the same shape: `mod.rs` (routes as an `OpenApiRouter`, and types), `handlers.rs` (HTTP layer and `#[utoipa::path]` docs), `repo.rs` (SQL). Projects are the first CRUD resource and the template for the rest.
 
+A write that takes several statements runs in one transaction inside `repo.rs` (see `time_entries::repo::create` and `update`). Outcomes the handler must tell apart come back as a small repo error enum (`time_entries::repo::WriteError`), with database errors passed through in a `Db` variant; the handler maps it to `AppError` and applies `conflict_on`/`invalid_on` to `Db`, so HTTP statuses and constraint names stay in the handler as in projects and tags. Rejected: returning `AppError` from the repo (the repo would decide HTTP statuses), translating constraints into enum variants in the repo (cleaner, but unlike every other module), and keeping transactions in handlers (handlers mixed HTTP with orchestration).
+
 ### Request path
 
 Outermost first: request id (set, then propagated), trace, panic catcher, timeout, body limit, handler. `/auth/register` and `/auth/login` also have a per-IP rate limit, and everything under `/auth` gets `Cache-Control: no-store`. Authenticated routes use the `AuthUser` extractor.

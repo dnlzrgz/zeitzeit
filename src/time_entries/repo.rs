@@ -15,12 +15,26 @@ macro_rules! columns {
     };
 }
 
-/// `Some(archived)` if the user has this project, `None` otherwise.
-pub async fn lock_project(
+/// Why a write failed.
+#[derive(Debug, thiserror::Error)]
+pub enum WriteError {
+    #[error("no such project for this user")]
+    ProjectNotFound,
+    #[error("project is archived")]
+    ProjectArchived,
+    #[error("no such tag for this user")]
+    TagNotFound,
+    #[error(transparent)]
+    Db(#[from] sqlx::Error),
+}
+
+/// Returns whether the user's project is archived and locks it so it cannot be
+/// archived or deleted before the write commits.
+async fn lock_project(
     conn: &mut PgConnection,
     user_id: Uuid,
     project_id: Uuid,
-) -> Result<Option<bool>, sqlx::Error> {
+) -> Result<bool, WriteError> {
     sqlx::query_scalar(
         "SELECT archived_at IS NOT NULL
            FROM projects
@@ -30,19 +44,49 @@ pub async fn lock_project(
     .bind(project_id)
     .bind(user_id)
     .fetch_optional(conn)
-    .await
+    .await?
+    .ok_or(WriteError::ProjectNotFound)
 }
 
 pub struct NewEntry<'a> {
     pub project_id: Option<Uuid>,
     pub description: &'a str,
+    /// Duplicates count once.
+    pub tag_ids: &'a [Uuid],
     /// `None`: the database's `now()`, for timers.
     pub started_at: Option<DateTime<Utc>>,
     /// `None`: running.
     pub stopped_at: Option<DateTime<Utc>>,
 }
 
-pub async fn insert(
+/// Inserts an entry with its tags in one transaction and reads it back.
+pub async fn create(
+    pool: &PgPool,
+    user_id: Uuid,
+    new: &NewEntry<'_>,
+) -> Result<TimeEntry, WriteError> {
+    let mut tx = pool.begin().await?;
+
+    if let Some(project_id) = new.project_id
+        && lock_project(&mut tx, user_id, project_id).await?
+    {
+        return Err(WriteError::ProjectArchived);
+    }
+
+    let id = insert(&mut tx, user_id, new).await?;
+    if !new.tag_ids.is_empty() {
+        set_tags(&mut tx, user_id, id, new.tag_ids).await?;
+    }
+
+    let entry = find(&mut *tx, user_id, id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    tx.commit().await?;
+
+    Ok(entry)
+}
+
+async fn insert(
     conn: &mut PgConnection,
     user_id: Uuid,
     new: &NewEntry<'_>,
@@ -61,11 +105,27 @@ pub async fn insert(
     .await
 }
 
+async fn set_tags(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    entry_id: Uuid,
+    tag_ids: &[Uuid],
+) -> Result<(), WriteError> {
+    let mut ids = tag_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+
+    let found = replace_tags(conn, user_id, entry_id, &ids).await?;
+    if usize::try_from(found).ok() != Some(ids.len()) {
+        return Err(WriteError::TagNotFound);
+    }
+
+    Ok(())
+}
+
 /// Makes `tag_ids` the entry's whole tag set and returns how many of them the
-/// user has. Fewer than `tag_ids.len()` means an unknown id (the caller rolls
-/// back). Touches the entry's `updated_at` only if the set really changed.
-/// `tag_ids` must be free of duplicates.
-pub async fn replace_tags(
+/// user has.
+async fn replace_tags(
     conn: &mut PgConnection,
     user_id: Uuid,
     entry_id: Uuid,
@@ -180,26 +240,65 @@ pub struct Changes<'a> {
     /// `Some(None)` removes the project.
     pub project_id: Option<Option<Uuid>>,
     pub description: Option<&'a str>,
+    /// Replaces the whole tag set; duplicates count once.
+    pub tag_ids: Option<&'a [Uuid]>,
     pub started_at: Option<DateTime<Utc>>,
     pub stopped_at: Option<DateTime<Utc>>,
 }
 
-/// Returns the entry's id and its project before the update, or `None` if
+/// Applies `changes` in one transaction and reads the entry back. `None` if
 /// the user has no such entry.
 pub async fn update(
+    pool: &PgPool,
+    user_id: Uuid,
+    id: Uuid,
+    changes: &Changes<'_>,
+) -> Result<Option<TimeEntry>, WriteError> {
+    let mut tx = pool.begin().await?;
+
+    let new_project = changes.project_id.flatten();
+    let archived = match new_project {
+        Some(project_id) => lock_project(&mut tx, user_id, project_id).await?,
+        None => false,
+    };
+
+    let Some(old_project) = update_row(&mut tx, user_id, id, changes).await? else {
+        return Ok(None);
+    };
+    // An entry may stay on a project archived after it was written; it may
+    // not move onto one.
+    if archived && old_project != new_project {
+        return Err(WriteError::ProjectArchived);
+    }
+
+    if let Some(tag_ids) = changes.tag_ids {
+        set_tags(&mut tx, user_id, id, tag_ids).await?;
+    }
+
+    let entry = find(&mut *tx, user_id, id)
+        .await?
+        .ok_or(sqlx::Error::RowNotFound)?;
+    tx.commit().await?;
+
+    Ok(Some(entry))
+}
+
+/// Updates the entry's columns (not its tags). Returns its project before the
+/// update, or `None` if the user has no such entry.
+async fn update_row(
     conn: &mut PgConnection,
     user_id: Uuid,
     id: Uuid,
     changes: &Changes<'_>,
-) -> Result<Option<(Uuid, Option<Uuid>)>, sqlx::Error> {
-    sqlx::query_as(
+) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+    sqlx::query_scalar(
         "UPDATE time_entries
             SET project_id = CASE WHEN $3 THEN $4 ELSE project_id END,
                 description = coalesce($5, description),
                 started_at = coalesce($6, started_at),
                 stopped_at = coalesce($7, stopped_at)
           WHERE id = $1 AND user_id = $2
-         RETURNING id, old.project_id",
+         RETURNING old.project_id",
     )
     .bind(id)
     .bind(user_id)

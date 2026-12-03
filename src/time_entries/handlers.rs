@@ -5,7 +5,6 @@ use axum::{
 };
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
-use sqlx::PgConnection;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
@@ -30,73 +29,17 @@ fn not_found() -> AppError {
     }
 }
 
-fn project_archived() -> AppError {
-    AppError::Conflict("project is archived".to_owned())
-}
-
-/// Returns whether the user's project is archived; 404 if there is no such
-/// project.
-async fn check_project(
-    conn: &mut PgConnection,
-    user_id: Uuid,
-    project_id: Uuid,
-) -> Result<bool, AppError> {
-    repo::lock_project(conn, user_id, project_id)
-        .await?
-        .ok_or(AppError::NotFound {
+/// Maps a failed write to HTTP. `db` handles database errors, so each handler
+/// can turn the constraint it expects into a specific error.
+fn write_error(err: repo::WriteError, db: impl FnOnce(sqlx::Error) -> AppError) -> AppError {
+    match err {
+        repo::WriteError::ProjectNotFound => AppError::NotFound {
             resource: "project",
-        })
-}
-
-/// Replaces the entry's tags. 404 if any id is not one of the user's tags.
-/// Duplicate ids count once.
-async fn set_tags(
-    conn: &mut PgConnection,
-    user_id: Uuid,
-    entry_id: Uuid,
-    tag_ids: &[Uuid],
-) -> Result<(), AppError> {
-    let mut ids = tag_ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-
-    let found = repo::replace_tags(conn, user_id, entry_id, &ids).await?;
-    if usize::try_from(found).ok() != Some(ids.len()) {
-        return Err(AppError::NotFound { resource: "tag" });
+        },
+        repo::WriteError::ProjectArchived => AppError::Conflict("project is archived".to_owned()),
+        repo::WriteError::TagNotFound => AppError::NotFound { resource: "tag" },
+        repo::WriteError::Db(err) => db(err),
     }
-
-    Ok(())
-}
-
-/// Inserts an entry with its tags in one transaction and reads it back.
-async fn insert_entry(
-    state: &AppState,
-    user_id: Uuid,
-    new: &repo::NewEntry<'_>,
-    tag_ids: &[Uuid],
-    insert_error: fn(sqlx::Error) -> AppError,
-) -> Result<TimeEntry, AppError> {
-    let mut tx = state.pool.begin().await?;
-
-    if let Some(project_id) = new.project_id
-        && check_project(&mut tx, user_id, project_id).await?
-    {
-        return Err(project_archived());
-    }
-
-    let id = repo::insert(&mut tx, user_id, new)
-        .await
-        .map_err(insert_error)?;
-    if !tag_ids.is_empty() {
-        set_tags(&mut tx, user_id, id, tag_ids).await?;
-    }
-
-    let entry = repo::find(&mut *tx, user_id, id)
-        .await?
-        .ok_or(sqlx::Error::RowNotFound)?;
-    tx.commit().await?;
-
-    Ok(entry)
 }
 
 type Created = (
@@ -167,10 +110,13 @@ pub async fn create(
     let new = repo::NewEntry {
         project_id: req.project_id,
         description: req.description.as_str(),
+        tag_ids: &req.tag_ids,
         started_at: Some(req.started_at),
         stopped_at: Some(req.stopped_at),
     };
-    let entry = insert_entry(&state, auth.user_id, &new, &req.tag_ids, AppError::from).await?;
+    let entry = repo::create(&state.pool, auth.user_id, &new)
+        .await
+        .map_err(|err| write_error(err, AppError::from))?;
 
     Ok(created(entry))
 }
@@ -219,13 +165,17 @@ pub async fn start(
     let new = repo::NewEntry {
         project_id: req.project_id,
         description: req.description.as_str(),
+        tag_ids: &req.tag_ids,
         started_at: None,
         stopped_at: None,
     };
-    let entry = insert_entry(&state, auth.user_id, &new, &req.tag_ids, |err| {
-        AppError::conflict_on(err, ONE_RUNNING, "a timer is already running")
-    })
-    .await?;
+    let entry = repo::create(&state.pool, auth.user_id, &new)
+        .await
+        .map_err(|err| {
+            write_error(err, |err| {
+                AppError::conflict_on(err, ONE_RUNNING, "a timer is already running")
+            })
+        })?;
 
     Ok(created(entry))
 }
@@ -440,39 +390,21 @@ pub async fn update(
     AppPath(id): AppPath<Uuid>,
     AppJson(req): AppJson<UpdateTimeEntryRequest>,
 ) -> Result<Json<TimeEntryResponse>, AppError> {
-    let mut tx = state.pool.begin().await?;
-
-    let new_project = req.project_id.flatten();
-    let archived = match new_project {
-        Some(project_id) => check_project(&mut tx, auth.user_id, project_id).await?,
-        None => false,
-    };
-
     let changes = repo::Changes {
         project_id: req.project_id,
         description: req.description.as_ref().map(Description::as_str),
+        tag_ids: req.tag_ids.as_deref(),
         started_at: req.started_at,
         stopped_at: req.stopped_at,
     };
-    let (id, old_project) = repo::update(&mut tx, auth.user_id, id, &changes)
+    let entry = repo::update(&state.pool, auth.user_id, id, &changes)
         .await
         .map_err(|err| {
-            AppError::invalid_on(err, STOPPED_AFTER_STARTED, STOPPED_AFTER_STARTED_DETAIL)
+            write_error(err, |err| {
+                AppError::invalid_on(err, STOPPED_AFTER_STARTED, STOPPED_AFTER_STARTED_DETAIL)
+            })
         })?
         .ok_or_else(not_found)?;
-
-    if archived && old_project != new_project {
-        return Err(project_archived());
-    }
-
-    if let Some(tag_ids) = &req.tag_ids {
-        set_tags(&mut tx, auth.user_id, id, tag_ids).await?;
-    }
-
-    let entry = repo::find(&mut *tx, auth.user_id, id)
-        .await?
-        .ok_or(sqlx::Error::RowNotFound)?;
-    tx.commit().await?;
 
     Ok(Json(entry.into()))
 }
