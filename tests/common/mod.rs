@@ -26,6 +26,7 @@ use zeitzeit::{auth, config::Config, router::build_router, state::AppState};
 pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
 pub const LOGOUT: &str = "/api/v1/auth/logout";
+pub const ME: &str = "/api/v1/users/me";
 pub const PROJECTS: &str = "/api/v1/projects";
 pub const TAGS: &str = "/api/v1/tags";
 pub const TIME_ENTRIES: &str = "/api/v1/time-entries";
