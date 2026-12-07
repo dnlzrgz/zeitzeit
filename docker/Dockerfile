@@ -1,4 +1,4 @@
-FROM rust:1.100.0-alpine3.24 AS chef
+FROM rust:1.100.1-alpine3.24 AS chef
 RUN apk add --no-cache build-base
 RUN cargo install cargo-chef --version 0.1.78 --locked
 WORKDIR /src
@@ -16,7 +16,7 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked --bin zeitzeit
 
-FROM alpine:3.24 AS runtime
+FROM alpine:3.24.4 AS runtime
 RUN adduser -D -H -u 10001 app
 USER 10001
 WORKDIR /app

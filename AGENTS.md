@@ -79,7 +79,7 @@ Layers, outermost first: set and propagate the request id, trace, catch panics, 
 
 ### OpenAPI
 
-The spec is built from the code at startup and served at `GET /api/v1/openapi.json`. There is no Swagger UI.
+The spec is built from the code at startup and served at `GET /api/v1/openapi.json`. `GET /api/v1/docs` renders the same spec with Scalar. The page loads Scalar's JavaScript from the jsDelivr CDN.
 
 - Register routes with `OpenApiRouter::routes(routes!(handler))` and give each handler a `#[utoipa::path]`. A plain `.route(...)` leaves the route out of the spec. For per-route layers, use `routes!(handler).map(|route| route.route_layer(...))` like the auth routes.
 - DTOs derive `ToSchema`. Newtypes declare their wire type, for example `#[schema(value_type = i16, minimum = 0, maximum = 6)]` on `WeekStart`.

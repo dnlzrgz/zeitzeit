@@ -14,6 +14,7 @@ use tower_http::{
 use tracing::Level;
 use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
+use utoipa_scalar::{Scalar, Servable};
 
 use crate::{
     auth, error::AppError, openapi::ApiDoc, projects, state::AppState, tags, time_entries, users,
@@ -57,6 +58,7 @@ pub fn build_router(state: AppState) -> Router {
                 async move { ([(header::CONTENT_TYPE, "application/json")], spec) }
             }),
         )
+        .merge(Scalar::with_url("/api/v1/docs", api).title("ZeitZeit API"))
         .merge(api_router)
         .fallback(|| async { AppError::NotFound { resource: "route" } })
         .method_not_allowed_fallback(|| async { AppError::MethodNotAllowed })
