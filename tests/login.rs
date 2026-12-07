@@ -4,7 +4,9 @@ use axum::http::StatusCode;
 use serde_json::json;
 use sqlx::PgPool;
 
-use crate::common::{LOGIN, PASSWORD, assert_problem, json_body, seed_user, test_app};
+use zeitzeit::auth::tokens;
+
+use crate::common::{LOGIN, ME, PASSWORD, assert_problem, json_body, seed_user, test_app};
 
 #[sqlx::test]
 async fn login_returns_token_and_stores_only_its_hash(pool: PgPool) {
@@ -19,7 +21,16 @@ async fn login_returns_token_and_stores_only_its_hash(pool: PgPool) {
 
     let body = json_body(res).await;
     let token = body["token"].as_str().expect("token should be a string");
-    assert!(!token.is_empty());
+
+    let res = app.get(ME).bearer(token).send().await;
+    assert_eq!(res.status(), StatusCode::OK, "the token authenticates");
+    assert_eq!(json_body(res).await["email"], "ada@example.com");
+
+    let stored: Vec<Vec<u8>> = sqlx::query_scalar("SELECT token_hash FROM auth_tokens")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, [tokens::token_hash(token).to_vec()]);
 }
 
 #[sqlx::test]
