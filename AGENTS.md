@@ -6,13 +6,13 @@ Guide for contributors and coding agents working in this repository.
 
 ZeitZeit is a self-hosted personal time tracker with a REST API, a small Toggl. Users have projects and tags, track time with a timer or with manual entries, and will get reports in their own timezone.
 
-Built so far: auth (register, login, logout), `GET /users/me`, project and tag CRUD, and time entries with manual CRUD, a timer and a list filtered by local dates, project and tag. Reports are not built yet.
+Built so far: auth (register, login, logout, password change), `GET` and `PATCH /users/me`, project and tag CRUD, and time entries with manual CRUD, a timer and a list filtered by local dates, project and tag. Reports are not built yet.
 
 The OpenAPI spec at `GET /api/v1/openapi.json` lists every route. It is generated from the code.
 
 ## Stack
 
-- Rust 2024 edition, MSRV 1.94. CI and the Dockerfiles pin toolchain 1.100.0.
+- Rust 2024 edition, MSRV 1.94. CI and the Dockerfiles pin toolchain 1.100.1.
 - Axum 0.8, sqlx 0.9 with Postgres 19, garde, Argon2, tower-http, tower_governor and tracing.
 - utoipa and utoipa-axum generate the OpenAPI spec.
 - Queries use `sqlx::query` and `query_as` and are checked at runtime. Don't use the `query!` macros. Migrations are embedded in the binary.
@@ -34,8 +34,8 @@ src/
   extract.rs     AppJson, AppPath, AppQuery and the `present` PATCH deserializer
   pagination.rs  Cursor pagination shared by every list
   name.rs        Name<MAX>, the newtype for single-line names
-  auth/          Register, login, logout, AuthUser extractor, Argon2, tokens, token cleanup, rate limits
-  users/         User row and DTO, GET /users/me, WeekStart
+  auth/          Register, login, logout, password change, AuthUser extractor, Argon2, tokens, token cleanup, rate limits
+  users/         User row and DTOs, GET and PATCH /users/me, WeekStart
   projects/      Project CRUD, the template for other CRUD modules
   tags/          Tag CRUD
   time_entries/  Entry CRUD, timer, list filters, Description newtype
@@ -65,7 +65,7 @@ Writes with several statements run in one transaction in `repo.rs`. For the outc
 
 ### Request path
 
-Layers, outermost first: set and propagate the request id, trace, catch panics, timeout, body limit. `/auth/register` and `/auth/login` add a per-IP rate limit, and all of `/auth` gets `Cache-Control: no-store`. Authenticated handlers take the `AuthUser` extractor.
+Layers, outermost first: set and propagate the request id, trace, catch panics, timeout, body limit. `/auth/register`, `/auth/login` and `/auth/password` add a per-IP rate limit, and all of `/auth` gets `Cache-Control: no-store`. Authenticated handlers take the `AuthUser` extractor.
 
 ### Errors
 
@@ -127,7 +127,7 @@ The spec is built from the code at startup and served at `GET /api/v1/openapi.js
 ## Testing
 
 - Integration tests live in `tests/`, one file per area. Use `#[sqlx::test]`, which gives each test a fresh database with the migrations applied.
-- The helpers in `tests/common/mod.rs` are `test_app`, `TestClient` (`get`, `post`, `put`, `patch`, `delete`), `TestRequest` (`header`, `bearer`, `json`, `raw`, `send`), `seed_user`, `login`, `token_for`, `json_body`, `assert_problem`, `PASSWORD` and the route constants.
+- The helpers in `tests/common/mod.rs` are `test_app`, `TestClient` (`get`, `post`, `put`, `patch`, `delete`), `TestRequest` (`header`, `bearer`, `json`, `raw`, `send`), `seed_user`, `fixture_hash`, `login`, `token_for`, `json_body`, `assert_problem`, `PASSWORD` and the route constants.
 - Name tests as sentences about behaviour, without a `test_` prefix, like `duplicate_email_is_a_conflict_even_with_different_case`.
 - Test through HTTP where you can. Use unit tests for pure logic such as tokens, newtypes and parsing.
 - For each endpoint, cover the happy path, validation, auth failures, cross-user isolation, conflicts and not-found, boundary values, and the problem+json shape of each error.
