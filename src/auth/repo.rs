@@ -4,19 +4,29 @@ use uuid::Uuid;
 
 use super::extractor::AuthUser;
 
+/// Stores a token only if the user's password hash is still `verified_hash`.
+/// Returns false when it changed, so nothing was stored.
 pub async fn insert_token(
     pool: &PgPool,
     user_id: Uuid,
+    verified_hash: &str,
     kind: &str,
     name: &str,
     token_hash: &[u8],
     expires_at: Option<DateTime<Utc>>,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<bool, sqlx::Error> {
+    // FOR SHARE conflicts with the UPDATE in `change_password`. The plain
+    // foreign key lock does not, so without it a login could slip in between
+    // the update and the revocation.
+    let result = sqlx::query(
         "INSERT INTO auth_tokens (user_id, kind, name, token_hash, expires_at)
-         VALUES ($1, $2, $3, $4, $5)",
+         SELECT id, $3, $4, $5, $6
+           FROM users
+          WHERE id = $1 AND password_hash = $2
+            FOR SHARE",
     )
     .bind(user_id)
+    .bind(verified_hash)
     .bind(kind)
     .bind(name)
     .bind(token_hash)
@@ -24,7 +34,48 @@ pub async fn insert_token(
     .execute(pool)
     .await?;
 
-    Ok(())
+    Ok(result.rows_affected() == 1)
+}
+
+/// Sets a new password hash and revokes every other token of the user. Returns
+/// false, and changes nothing, if the stored hash is no longer `old_hash`.
+pub async fn change_password(
+    pool: &PgPool,
+    user_id: Uuid,
+    old_hash: &str,
+    new_hash: &str,
+    keep_token_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+
+    // The update comes first. It waits for a login holding the row lock, so
+    // the revocation below sees that login's token.
+    let updated = sqlx::query(
+        "UPDATE users SET password_hash = $3
+         WHERE id = $1 AND password_hash = $2",
+    )
+    .bind(user_id)
+    .bind(old_hash)
+    .bind(new_hash)
+    .execute(&mut *tx)
+    .await?;
+
+    if updated.rows_affected() == 0 {
+        return Ok(false);
+    }
+
+    sqlx::query(
+        "UPDATE auth_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(user_id)
+    .bind(keep_token_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(true)
 }
 
 pub async fn find_active_token(

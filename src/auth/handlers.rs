@@ -152,15 +152,21 @@ pub async fn login(
         .ok_or_else(|| anyhow::anyhow!("session expiry out of range"))?;
 
     let token = tokens::generate()?;
-    repo::insert_token(
+    let stored = repo::insert_token(
         &state.pool,
         user.id,
+        &user.password_hash,
         "session",
         "session",
         &token.hash[..],
         Some(expires_at),
     )
     .await?;
+
+    // The password changed while it was being verified.
+    if !stored {
+        return Err(AppError::Unauthorized);
+    }
 
     Ok(Json(LoginResponse {
         token: token.plaintext,
@@ -182,4 +188,82 @@ pub async fn login(
 pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> Result<StatusCode, AppError> {
     repo::revoke_token(&state.pool, auth.token_id, auth.user_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize, Validate, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangePasswordRequest {
+    #[garde(skip)]
+    #[schema(format = Password)]
+    current_password: String,
+    #[garde(length(chars, min = 10, max = 128))]
+    #[schema(format = Password, min_length = 10, max_length = 128)]
+    new_password: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/password",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = ChangePasswordRequest,
+    responses(
+        (status = NO_CONTENT, description = "Password changed. Every other token of the user is revoked and the token used for this request stays valid"),
+        (status = BAD_REQUEST, description = "Malformed JSON",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = FORBIDDEN, description = "Wrong current password",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNPROCESSABLE_ENTITY, description = "Missing or unknown fields, or a new password that is too short or too long",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded",
+            body = ProblemDetails, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying"))),
+    ),
+)]
+pub async fn change_password(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    AppJson(req): AppJson<ChangePasswordRequest>,
+) -> Result<StatusCode, AppError> {
+    req.validate()
+        .map_err(|report| AppError::Validation(report.to_string()))?;
+
+    if req.current_password.chars().count() > MAX_PASSWORD_CHARS {
+        return Err(wrong_current_password());
+    }
+
+    let user = users::repo::find_by_id(&state.pool, auth.user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    if !state
+        .hasher
+        .verify(req.current_password, Some(user.password_hash.clone()))
+        .await?
+    {
+        return Err(wrong_current_password());
+    }
+
+    let new_hash = state.hasher.hash(req.new_password).await?;
+
+    // False when a concurrent change replaced the hash that was just verified.
+    if !repo::change_password(
+        &state.pool,
+        auth.user_id,
+        &user.password_hash,
+        &new_hash,
+        auth.token_id,
+    )
+    .await?
+    {
+        return Err(wrong_current_password());
+    }
+
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn wrong_current_password() -> AppError {
+    AppError::Forbidden("current password is incorrect".to_owned())
 }

@@ -26,6 +26,7 @@ use zeitzeit::{auth, config::Config, router::build_router, state::AppState};
 pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
 pub const LOGOUT: &str = "/api/v1/auth/logout";
+pub const CHANGE_PASSWORD: &str = "/api/v1/auth/password";
 pub const ME: &str = "/api/v1/users/me";
 pub const PROJECTS: &str = "/api/v1/projects";
 pub const TAGS: &str = "/api/v1/tags";
@@ -135,7 +136,7 @@ pub async fn seed_user(pool: &PgPool, email: &str, password: &str) -> uuid::Uuid
     .unwrap()
 }
 
-fn fixture_hash(password: &str) -> String {
+pub fn fixture_hash(password: &str) -> String {
     let params = Params::new(
         Params::MIN_M_COST,
         Params::MIN_T_COST,

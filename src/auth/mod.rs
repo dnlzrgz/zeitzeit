@@ -34,13 +34,21 @@ pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
         .finish()
         .expect("register rate limit config is valid");
 
+    let password_limit = GovernorConfigBuilder::default()
+        .const_per_second(config.login.interval_secs)
+        .const_burst_size(config.login.burst_size)
+        .finish()
+        .expect("login rate limit config is valid");
+
     let login_limiter = login_limit.limiter().clone();
+    let password_limiter = password_limit.limiter().clone();
     let register_limiter = register_limit.limiter().clone();
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(Duration::from_secs(60));
         loop {
             tick.tick().await;
             login_limiter.retain_recent();
+            password_limiter.retain_recent();
             register_limiter.retain_recent();
         }
     });
@@ -53,6 +61,9 @@ pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
             route.route_layer(GovernorLayer::new(login_limit).error_handler(rate_limited))
         }))
         .routes(routes!(handlers::logout))
+        .routes(routes!(handlers::change_password).map(|route| {
+            route.route_layer(GovernorLayer::new(password_limit).error_handler(rate_limited))
+        }))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),

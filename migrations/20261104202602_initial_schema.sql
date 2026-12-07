@@ -38,6 +38,9 @@ CREATE TABLE auth_tokens (
     CHECK (expires_at IS NULL OR expires_at > created_at)
 );
 
+-- For revoking all tokens of a user and for ON DELETE CASCADE when a user is deleted.
+CREATE INDEX auth_tokens_user_idx ON auth_tokens(user_id);
+
 -- Projects
 CREATE TABLE projects (
     id uuid PRIMARY KEY DEFAULT uuidv7(),

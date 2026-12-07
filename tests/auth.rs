@@ -5,15 +5,19 @@ use sqlx::PgPool;
 use zeitzeit::auth::tokens;
 
 use common::{
-    LOGOUT, ME, PASSWORD, PROJECTS, TAGS, TIME_ENTRIES, TestClient, TestRequest, assert_problem,
-    login, seed_user, test_app,
+    CHANGE_PASSWORD, LOGOUT, ME, PASSWORD, PROJECTS, TAGS, TIME_ENTRIES, TestClient, TestRequest,
+    assert_problem, login, seed_user, test_app,
 };
 
 const SOME_ID: &str = "00000000-0000-0000-0000-000000000000";
 
 /// Every route that takes `AuthUser`. Add new protected routes here.
 fn protected_routes() -> Vec<(&'static str, String)> {
-    let mut routes = vec![("POST", LOGOUT.to_owned()), ("GET", ME.to_owned())];
+    let mut routes = vec![
+        ("POST", LOGOUT.to_owned()),
+        ("POST", CHANGE_PASSWORD.to_owned()),
+        ("GET", ME.to_owned()),
+    ];
     for base in [PROJECTS, TAGS, TIME_ENTRIES] {
         let item = format!("{base}/{SOME_ID}");
         routes.extend([

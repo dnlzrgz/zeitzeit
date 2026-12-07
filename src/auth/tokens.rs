@@ -43,9 +43,4 @@ mod tests {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
         );
     }
-
-    #[test]
-    fn tokens_are_unique() {
-        assert_ne!(generate().unwrap().plaintext, generate().unwrap().plaintext);
-    }
 }

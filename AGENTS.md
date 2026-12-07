@@ -23,7 +23,7 @@ Versions are in `Cargo.toml` and `Cargo.lock`.
 
 ```text
 src/
-  main.rs        Startup: .env, tracing, config, pool, migrations, Argon2 warm-up, serve, shutdown
+  main.rs        Startup: .env, config, tracing, pool, migrations, Argon2 warm-up, serve, shutdown
   lib.rs         Module exports. The integration tests use the library crate.
   router.rs      Routes, middleware, /healthz and /readyz, the OpenAPI spec
   openapi.rs     Base OpenAPI document and the bearer scheme
@@ -92,12 +92,15 @@ The spec is built from the code at startup and served at `GET /api/v1/openapi.js
 
 `Config::from_env` reads env vars into a private `RawConfig` and validates them into `Config`. Variables use the `ZZ_` prefix and `__` for nested settings, except `DATABASE_URL`. New settings follow the same path and get validation.
 
+`ZZ_LOG_FORMAT` is `text` (default, with colours) or `json` (one object per line, no colours, with the current span so the request id shows). `main` initialises tracing after loading the config, so a config error is printed by `anyhow` and not by `tracing`. `docker/compose.prod.yml` sets `json`.
+
 ### Authentication
 
 - Sessions are opaque random tokens. Only their SHA-256 is stored.
 - Argon2 always runs through `auth::password::Hasher`. It uses `spawn_blocking` and allows at most `ZZ_HASH_CONCURRENCY` hashes at once. The semaphore permit moves into the blocking task, so a timed-out request can't release it while Argon2 still runs. Don't call `spawn_blocking` for Argon2 directly.
 - `auth::cleanup` deletes expired and revoked tokens at startup and then every hour. Lookups already reject those tokens, so the cleanup only keeps the table small. Tokens with no expiry stay until revoked.
 - Tokens and passwords never appear in logs, errors or responses. Login must not reveal whether an email exists.
+- `POST /auth/password` checks the current password (403 if wrong), then updates the hash and revokes every other token of the user in one transaction. It updates `users` first, so the revocation runs after any login that was waiting on the user row. Login inserts its token with `INSERT ... SELECT ... FROM users WHERE password_hash = <verified hash> FOR SHARE`. The share lock conflicts with that update, and a login that verified the old password stores nothing and gets a 401. The plain foreign key lock would not conflict.
 
 ### Data access
 
