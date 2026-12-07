@@ -15,7 +15,7 @@ pub use week_start::WeekStart;
 pub type DisplayName = Name<254>;
 
 pub fn routes() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(handlers::me))
+    OpenApiRouter::new().routes(routes!(handlers::me, handlers::update_me))
 }
 
 #[derive(sqlx::FromRow)]

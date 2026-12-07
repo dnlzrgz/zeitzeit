@@ -1,7 +1,7 @@
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::User;
+use super::{User, WeekStart};
 
 pub struct NewUser<'a> {
     pub email: &'a str,
@@ -43,6 +43,30 @@ pub async fn find_by_id(pool: &PgPool, id: Uuid) -> Result<Option<User>, sqlx::E
            FROM users WHERE id = $1",
     )
     .bind(id)
+    .fetch_optional(pool)
+    .await
+}
+
+pub async fn update(
+    pool: &PgPool,
+    id: Uuid,
+    display_name: Option<&str>,
+    timezone: Option<&str>,
+    week_start: Option<WeekStart>,
+) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as::<_, User>(
+        "UPDATE users
+            SET display_name = coalesce($2, display_name),
+                timezone = coalesce($3, timezone),
+                week_start = coalesce($4, week_start)
+          WHERE id = $1
+         RETURNING id, email, display_name, password_hash, timezone,
+                   week_start, created_at, updated_at",
+    )
+    .bind(id)
+    .bind(display_name)
+    .bind(timezone)
+    .bind(week_start.map(i16::from))
     .fetch_optional(pool)
     .await
 }

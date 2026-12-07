@@ -1,10 +1,16 @@
+use std::str::FromStr;
+
 use axum::{Json, extract::State};
+use chrono_tz::Tz;
+use serde::Deserialize;
+use utoipa::ToSchema;
 
 use crate::{
     auth::extractor::AuthUser,
-    error::AppError,
+    error::{AppError, ProblemDetails},
+    extract::{AppJson, present},
     state::AppState,
-    users::{UserResponse, repo},
+    users::{DisplayName, UserResponse, WeekStart, repo},
 };
 
 #[utoipa::path(
@@ -15,7 +21,7 @@ use crate::{
     responses(
         (status = OK, description = "The authenticated user", body = UserResponse),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
-            body = crate::error::ProblemDetails, content_type = "application/problem+json"),
+            body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
 pub async fn me(
@@ -25,5 +31,58 @@ pub async fn me(
     let user = repo::find_by_id(&state.pool, auth.user_id)
         .await?
         .ok_or(AppError::Unauthorized)?; // user deleted after token is checked
+    Ok(Json(user.into()))
+}
+
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateUserRequest {
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = String, min_length = 1, max_length = 254, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "Ada")]
+    display_name: Option<DisplayName>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = String, example = "Europe/Madrid")]
+    timezone: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(value_type = WeekStart)]
+    week_start: Option<WeekStart>,
+}
+
+#[utoipa::path(
+      patch,
+      path = "/me",
+      tag = "users",
+      security(("bearer" = [])),
+      request_body = UpdateUserRequest,
+      responses(
+          (status = OK, description = "User updated. Omitted fields are unchanged", body = UserResponse),
+          (status = BAD_REQUEST, description = "Malformed JSON",
+              body = ProblemDetails, content_type = "application/problem+json"),
+          (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+              body = ProblemDetails, content_type = "application/problem+json"),
+          (status = UNPROCESSABLE_ENTITY, description = "Unknown, null or invalid fields",
+              body = ProblemDetails, content_type = "application/problem+json"),
+      ),
+  )]
+pub async fn update_me(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    AppJson(req): AppJson<UpdateUserRequest>,
+) -> Result<Json<UserResponse>, AppError> {
+    if let Some(tz) = &req.timezone {
+        Tz::from_str(tz)
+            .map_err(|_| AppError::Validation("timezone: unknown IANA timezone".to_owned()))?;
+    }
+
+    let user = repo::update(
+        &state.pool,
+        auth.user_id,
+        req.display_name.as_ref().map(DisplayName::as_str),
+        req.timezone.as_deref(),
+        req.week_start,
+    )
+    .await?
+    .ok_or(AppError::Unauthorized)?;
+
     Ok(Json(user.into()))
 }

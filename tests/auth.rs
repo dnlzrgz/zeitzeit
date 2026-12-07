@@ -17,6 +17,7 @@ fn protected_routes() -> Vec<(&'static str, String)> {
         ("POST", LOGOUT.to_owned()),
         ("POST", CHANGE_PASSWORD.to_owned()),
         ("GET", ME.to_owned()),
+        ("PATCH", ME.to_owned()),
     ];
     for base in [PROJECTS, TAGS, TIME_ENTRIES] {
         let item = format!("{base}/{SOME_ID}");
