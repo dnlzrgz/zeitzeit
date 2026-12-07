@@ -15,6 +15,14 @@ const MAX_DB_TIMEOUT_SECS: u64 = 300;
 /// so this caps hashing memory at roughly 1.2 GiB.
 const MAX_HASH_CONCURRENCY: usize = 64;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    #[default]
+    Text,
+    Json,
+}
+
 #[derive(Clone)]
 pub struct RateLimit {
     pub interval_secs: u64,
@@ -122,6 +130,8 @@ struct RawConfig {
     db: RawDb,
     #[serde(default = "default_hash_concurrency")]
     hash_concurrency: usize,
+    #[serde(default)]
+    log_format: LogFormat,
 }
 
 fn default_bind_addr() -> SocketAddr {
@@ -208,6 +218,7 @@ pub struct Config {
     pub register: RateLimit,
     pub db: DbConfig,
     pub hash_concurrency: usize,
+    pub log_format: LogFormat,
 }
 
 impl TryFrom<RawConfig> for Config {
@@ -249,6 +260,7 @@ impl TryFrom<RawConfig> for Config {
             register,
             db: DbConfig::try_from(raw.db)?,
             hash_concurrency: raw.hash_concurrency,
+            log_format: raw.log_format,
         })
     }
 }
@@ -296,5 +308,37 @@ fn safe_reason(err: &ConfigError) -> String {
         ConfigError::Message(msg) => msg.clone(),
         ConfigError::At { error, .. } => safe_reason(error),
         _ => "check the environment variables".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn log_format(value: Option<&str>) -> Result<LogFormat> {
+        let mut vars = vec![("DATABASE_URL", "")];
+        if let Some(value) = value {
+            vars.push(("ZZ_LOG_FORMAT", value));
+        }
+        Config::from_vars(vars).map(|config| config.log_format)
+    }
+
+    #[test]
+    fn log_format_defaults_to_text() {
+        assert_eq!(log_format(None).unwrap(), LogFormat::Text);
+    }
+
+    #[test]
+    fn log_format_accepts_text_and_json() {
+        assert_eq!(log_format(Some("text")).unwrap(), LogFormat::Text);
+        assert_eq!(log_format(Some("json")).unwrap(), LogFormat::Json);
+    }
+
+    #[test]
+    fn unknown_log_format_is_a_config_error() {
+        for value in ["yaml", "JSON", ""] {
+            let err = log_format(Some(value)).unwrap_err().to_string();
+            assert!(err.starts_with("invalid configuration:"), "{value}: {err}");
+        }
     }
 }

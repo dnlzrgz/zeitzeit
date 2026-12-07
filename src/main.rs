@@ -6,7 +6,7 @@ use tracing_subscriber::EnvFilter;
 
 use zeitzeit::{
     auth::{self, password},
-    config::Config,
+    config::{Config, LogFormat},
     db,
     router::build_router,
     state::AppState,
@@ -15,13 +15,8 @@ use zeitzeit::{
 #[tokio::main]
 async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-        )
-        .init();
-
     let config = Arc::new(Config::from_env()?);
+    init_tracing(config.log_format);
 
     let listener = TcpListener::bind(&config.bind_addr).await?;
     let pool = db::connect(&config).await?;
@@ -46,6 +41,20 @@ async fn main() -> Result<()> {
     pool.close().await;
 
     Ok(())
+}
+
+fn init_tracing(format: LogFormat) {
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
+    match format {
+        LogFormat::Text => builder.init(),
+        LogFormat::Json => builder
+            .json()
+            .with_ansi(false)
+            .with_current_span(true)
+            .with_span_list(false)
+            .init(),
+    }
 }
 
 async fn shutdown_signal() {

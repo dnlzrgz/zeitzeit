@@ -8,6 +8,8 @@ services:
       dockerfile: docker/Dockerfile
     image: zeitzeit:latest
     restart: unless-stopped
+    environment:
+      ZZ_LOG_FORMAT: json
     ports:
       - "${API_PORT:-8080}:8080"
     stop_grace_period: 30s
