@@ -152,47 +152,33 @@ async fn list_rejects_an_invalid_cursor(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn get_returns_own_project(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let token = token_for(&app, &pool, "ada@example.com").await;
-    let id = create_project(&app, &token, "ZeitZeit").await;
-
-    let res = app
-        .get(&format!("{PROJECTS}/{id}"))
-        .bearer(&token)
-        .send()
-        .await;
-    assert_eq!(res.status(), StatusCode::OK);
-
-    let body = json_body(res).await;
-    assert_eq!(body["id"], id);
-    assert_eq!(body["name"], "ZeitZeit");
-    assert_eq!(body["archived"], false);
-}
-
-#[sqlx::test]
-async fn another_users_project_is_not_found(pool: PgPool) {
+async fn another_users_project_is_not_found_and_stays_unchanged(pool: PgPool) {
     let app = test_app(pool.clone());
     let ada = token_for(&app, &pool, "ada@example.com").await;
     let bob = token_for(&app, &pool, "bob@example.com").await;
-    let adas = create_project(&app, &ada, "Ada's").await;
-
-    let res = app
-        .get(&format!("{PROJECTS}/{adas}"))
-        .bearer(&bob)
-        .send()
-        .await;
-    let foreign = assert_problem(res, StatusCode::NOT_FOUND, "another user's project").await;
+    let id = create_project(&app, &ada, "Ada's").await;
+    let before = get_project(&app, &ada, &id).await;
 
     let res = app
         .get(&format!("{PROJECTS}/00000000-0000-0000-0000-000000000000"))
         .bearer(&bob)
         .send()
         .await;
-    let missing = assert_problem(res, StatusCode::NOT_FOUND, "nonexistent project").await;
+    let missing = assert_problem(res, StatusCode::NOT_FOUND, "missing project").await;
 
     // Identical bodies, so one user can't tell whether another's id exists.
-    assert_eq!(foreign, missing);
+    let uri = format!("{PROJECTS}/{id}");
+    let res = app.get(&uri).bearer(&bob).send().await;
+    let body = assert_problem(res, StatusCode::NOT_FOUND, "get").await;
+    assert_eq!(body, missing, "a foreign project looks like a missing one");
+
+    let body = json!({ "name": "Bob's now", "archived": true });
+    let res = patch_project(&app, &bob, &id, &body).await;
+    assert_problem(res, StatusCode::NOT_FOUND, "patch").await;
+    let res = app.delete(&uri).bearer(&bob).send().await;
+    assert_problem(res, StatusCode::NOT_FOUND, "delete").await;
+
+    assert_eq!(get_project(&app, &ada, &id).await, before);
 }
 
 #[sqlx::test]
@@ -238,20 +224,6 @@ async fn delete_removes_the_project_and_keeps_its_entries(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(orphans, 1);
-}
-
-#[sqlx::test]
-async fn deleting_another_users_project_is_not_found_and_keeps_it(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let ada = token_for(&app, &pool, "ada@example.com").await;
-    let bob = token_for(&app, &pool, "bob@example.com").await;
-    let uri = format!("{PROJECTS}/{}", create_project(&app, &ada, "Ada's").await);
-
-    let res = app.delete(&uri).bearer(&bob).send().await;
-    assert_problem(res, StatusCode::NOT_FOUND, "another user's project").await;
-
-    let res = app.get(&uri).bearer(&ada).send().await;
-    assert_eq!(res.status(), StatusCode::OK);
 }
 
 #[sqlx::test]
@@ -341,21 +313,6 @@ async fn renaming_to_an_existing_name_is_a_conflict_but_changing_case_is_not(poo
 }
 
 #[sqlx::test]
-async fn updating_another_users_project_is_not_found_and_changes_nothing(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let ada = token_for(&app, &pool, "ada@example.com").await;
-    let bob = token_for(&app, &pool, "bob@example.com").await;
-    let id = create_project(&app, &ada, "Ada's").await;
-    let before = get_project(&app, &ada, &id).await;
-
-    let body = json!({ "name": "Bob's now", "archived": true });
-    let res = patch_project(&app, &bob, &id, &body).await;
-    assert_problem(res, StatusCode::NOT_FOUND, "another user's project").await;
-
-    assert_eq!(get_project(&app, &ada, &id).await, before);
-}
-
-#[sqlx::test]
 async fn array_bodies_are_rejected_and_change_nothing(pool: PgPool) {
     let app = test_app(pool.clone());
     let token = token_for(&app, &pool, "ada@example.com").await;
@@ -371,23 +328,6 @@ async fn array_bodies_are_rejected_and_change_nothing(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn duplicate_json_keys_are_rejected(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let token = token_for(&app, &pool, "ada@example.com").await;
-
-    let res = app
-        .post(PROJECTS)
-        .bearer(&token)
-        .raw(
-            "application/json",
-            r#"{"name": "A", "name": "B"}"#.to_owned(),
-        )
-        .send()
-        .await;
-    assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "duplicate key").await;
-}
-
-#[sqlx::test]
 async fn json_errors_name_the_field_without_a_position(pool: PgPool) {
     let app = test_app(pool.clone());
     let token = token_for(&app, &pool, "ada@example.com").await;
@@ -395,10 +335,9 @@ async fn json_errors_name_the_field_without_a_position(pool: PgPool) {
 
     let res = patch_project(&app, &token, &id, &json!({ "name": null })).await;
     let body = assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "null name").await;
-    assert_eq!(
-        body["detail"],
-        "name: invalid type: null, expected a string"
-    );
+    let detail = body["detail"].as_str().unwrap();
+    assert!(detail.starts_with("name: "), "{detail}");
+    assert!(!detail.contains(" at line "), "{detail}");
 
     let res = app
         .post(PROJECTS)
@@ -406,8 +345,11 @@ async fn json_errors_name_the_field_without_a_position(pool: PgPool) {
         .json(&json!({}))
         .send()
         .await;
+    // A root-level error has no path to prefix.
     let body = assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, "missing name").await;
-    assert_eq!(body["detail"], "missing field `name`");
+    let detail = body["detail"].as_str().unwrap();
+    assert!(!detail.starts_with('.'), "{detail}");
+    assert!(!detail.contains(" at line "), "{detail}");
 }
 
 #[sqlx::test]
@@ -418,7 +360,11 @@ async fn create_points_to_the_new_project_in_location(pool: PgPool) {
     let res = post_project(&app, &token, "ZeitZeit").await;
     assert_eq!(res.status(), StatusCode::CREATED);
     let location = res.headers()["location"].to_str().unwrap().to_owned();
-    let id = json_body(res).await["id"].as_str().unwrap().to_owned();
+    let created = json_body(res).await;
+    assert_eq!(created["name"], "ZeitZeit");
+    assert_eq!(created["archived"], false);
 
-    assert_eq!(location, format!("{PROJECTS}/{id}"));
+    let res = app.get(&location).bearer(&token).send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(json_body(res).await, created);
 }

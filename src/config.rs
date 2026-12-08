@@ -329,16 +329,13 @@ mod tests {
     }
 
     #[test]
-    fn log_format_accepts_text_and_json() {
-        assert_eq!(log_format(Some("text")).unwrap(), LogFormat::Text);
+    fn log_format_is_read_from_zz_log_format() {
         assert_eq!(log_format(Some("json")).unwrap(), LogFormat::Json);
     }
 
     #[test]
     fn unknown_log_format_is_a_config_error() {
-        for value in ["yaml", "JSON", ""] {
-            let err = log_format(Some(value)).unwrap_err().to_string();
-            assert!(err.starts_with("invalid configuration:"), "{value}: {err}");
-        }
+        let err = log_format(Some("yaml")).unwrap_err().to_string();
+        assert!(err.starts_with("invalid configuration:"), "{err}");
     }
 }

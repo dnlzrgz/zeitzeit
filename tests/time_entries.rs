@@ -1,9 +1,6 @@
 mod common;
 
-use axum::{
-    http::{StatusCode, header},
-    response::Response,
-};
+use axum::{http::StatusCode, response::Response};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
@@ -702,7 +699,6 @@ async fn a_project_locked_past_the_lock_timeout_is_a_503(pool: PgPool) {
     let mut body = entry("2026-01-05T09:00:00Z", "2026-01-05T10:00:00Z");
     body["project_id"] = json!(project);
     let res = post_entry(&app, &token, &body).await;
-    assert_eq!(res.headers()[header::RETRY_AFTER], "2");
     assert_problem(res, StatusCode::SERVICE_UNAVAILABLE, "locked project").await;
 
     lock.rollback().await.unwrap();

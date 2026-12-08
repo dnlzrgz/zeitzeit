@@ -68,7 +68,7 @@ async fn login_rejects_password_too_long(pool: PgPool) {
         "password": password,
     });
     let res = app.post(LOGIN).json(&body).send().await;
-    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+    assert_problem(res, StatusCode::UNAUTHORIZED, "password too long").await;
 }
 
 #[sqlx::test]

@@ -14,7 +14,7 @@ CREATE TABLE users (
         email <> '' AND email = lower(btrim(email)) AND length(email) <= 254
     ),
     display_name text NOT NULL
-        CHECK (length(btrim(display_name)) BETWEEN 1 AND 254)
+        CHECK (length(display_name) BETWEEN 1 AND 254 AND display_name = btrim(display_name))
         CONSTRAINT users_display_name_no_control_chars
             CHECK (display_name !~ '[\x01-\x1f\x7f-\x9f]'),
     password_hash text NOT NULL, -- argon2id PHC string

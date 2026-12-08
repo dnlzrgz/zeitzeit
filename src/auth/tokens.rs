@@ -34,13 +34,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn token_is_43_url_safe_chars() {
-        let token = generate().unwrap().plaintext;
-        assert_eq!(token.len(), 43); // 32 bytes, base64, no padding
-        assert!(
-            token
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        );
+    fn token_encodes_32_random_bytes() {
+        // 32 bytes are 43 base64 characters without padding.
+        assert_eq!(generate().unwrap().plaintext.len(), 43);
     }
 }

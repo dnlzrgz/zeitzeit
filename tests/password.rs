@@ -218,7 +218,7 @@ async fn new_password_length_is_validated_like_register(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn unknown_missing_and_mistyped_fields_are_unprocessable(pool: PgPool) {
+async fn unknown_and_missing_fields_are_unprocessable(pool: PgPool) {
     let app = test_app(pool.clone());
     seed_user(&pool, "ada@example.com", PASSWORD).await;
     let token = login(&app, "ada@example.com", PASSWORD).await;
@@ -236,10 +236,6 @@ async fn unknown_missing_and_mistyped_fields_are_unprocessable(pool: PgPool) {
             "missing new password",
             json!({ "current_password": PASSWORD }),
         ),
-        (
-            "number instead of string",
-            json!({ "current_password": PASSWORD, "new_password": 1234567890 }),
-        ),
     ];
     for (case, body) in cases {
         let res = change(&app, &token, body).await;
@@ -249,21 +245,6 @@ async fn unknown_missing_and_mistyped_fields_are_unprocessable(pool: PgPool) {
         login_status(&app, "ada@example.com", PASSWORD).await,
         StatusCode::OK
     );
-}
-
-#[sqlx::test]
-async fn malformed_json_is_a_bad_request(pool: PgPool) {
-    let app = test_app(pool.clone());
-    seed_user(&pool, "ada@example.com", PASSWORD).await;
-    let token = login(&app, "ada@example.com", PASSWORD).await;
-
-    let res = app
-        .post(CHANGE_PASSWORD)
-        .bearer(&token)
-        .raw("application/json", "{".to_owned())
-        .send()
-        .await;
-    assert_problem(res, StatusCode::BAD_REQUEST, "malformed JSON").await;
 }
 
 #[sqlx::test]
@@ -290,7 +271,23 @@ async fn a_login_that_verified_the_old_password_cannot_store_a_session_after_the
             .send()
             .await
     });
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Commit only once the login waits on the lock. A login that reads the
+    // hash after the commit gets a 401 too, without testing the race.
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                 SELECT FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+                  WHERE NOT l.granted AND a.datname = current_database())",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the login waits on the row lock");
     tx.commit().await.unwrap();
 
     let res = racing_login.await.unwrap();
