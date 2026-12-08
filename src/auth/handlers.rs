@@ -208,7 +208,7 @@ pub struct ChangePasswordRequest {
     security(("bearer" = [])),
     request_body = ChangePasswordRequest,
     responses(
-        (status = NO_CONTENT, description = "Password changed. Every other token of the user is revoked and the token used for this request stays valid"),
+        (status = NO_CONTENT, description = "Password changed. Every other token of the user is revoked and the token used for this request stays valid. A new password equal to the current one is accepted and revokes the other tokens too"),
         (status = BAD_REQUEST, description = "Malformed JSON",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",

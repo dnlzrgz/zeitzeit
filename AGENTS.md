@@ -101,6 +101,7 @@ The spec is built from the code at startup and served at `GET /api/v1/openapi.js
 - `auth::cleanup` deletes expired and revoked tokens at startup and then every hour. Lookups already reject those tokens, so the cleanup only keeps the table small. Tokens with no expiry stay until revoked.
 - Tokens and passwords never appear in logs, errors or responses. Login must not reveal whether an email exists.
 - `POST /auth/password` checks the current password (403 if wrong), then updates the hash and revokes every other token of the user in one transaction. It updates `users` first, so the revocation runs after any login that was waiting on the user row. Login inserts its token with `INSERT ... SELECT ... FROM users WHERE password_hash = <verified hash> FOR SHARE`. The share lock conflicts with that update, and a login that verified the old password stores nothing and gets a 401. The plain foreign key lock would not conflict.
+- A new password equal to the current one is accepted. It gets a new hash and revokes the other tokens like any change, as Django does. We rejected a 422 for it, because then a 204 would no longer always mean that every other token is revoked.
 
 ### Data access
 

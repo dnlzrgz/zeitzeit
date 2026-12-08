@@ -73,6 +73,29 @@ async fn changing_the_password_revokes_other_sessions_and_keeps_the_current_one(
 }
 
 #[sqlx::test]
+async fn changing_to_the_same_password_still_revokes_other_sessions(pool: PgPool) {
+    let app = test_app(pool.clone());
+    seed_user(&pool, "ada@example.com", PASSWORD).await;
+    let current = login(&app, "ada@example.com", PASSWORD).await;
+    let other = login(&app, "ada@example.com", PASSWORD).await;
+
+    let res = change(
+        &app,
+        &current,
+        json!({ "current_password": PASSWORD, "new_password": PASSWORD }),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+
+    assert_eq!(me_status(&app, &current).await, StatusCode::OK);
+    assert_eq!(me_status(&app, &other).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        login_status(&app, "ada@example.com", PASSWORD).await,
+        StatusCode::OK
+    );
+}
+
+#[sqlx::test]
 async fn changing_the_password_revokes_api_tokens_too(pool: PgPool) {
     let app = test_app(pool.clone());
     let user_id = seed_user(&pool, "ada@example.com", PASSWORD).await;
