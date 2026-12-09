@@ -6,19 +6,21 @@ use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+use uuid::Uuid;
 
 use crate::{
     auth::{
-        repo,
+        ApiToken, TokenName, repo,
         tokens::{self, TokenKind},
     },
     error::{AppError, ProblemDetails},
-    extract::AppJson,
+    extract::{AppJson, AppPath, AppQuery},
+    pagination::{Page, PageParams},
     state::AppState,
     users::{self, DisplayName, UserResponse, normalize_email},
 };
 
-use super::extractor::AuthUser;
+use super::extractor::{AuthUser, SessionUser};
 
 const MAX_PASSWORD_CHARS: usize = 128;
 
@@ -269,4 +271,161 @@ pub async fn change_password(
 
 fn wrong_current_password() -> AppError {
     AppError::Forbidden("current password is incorrect".to_owned())
+}
+
+fn default_expires_in_days() -> i32 {
+    365
+}
+
+#[derive(Deserialize, Validate, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateApiTokenRequest {
+    #[garde(skip)]
+    #[schema(value_type = String, min_length = 1, max_length = 100, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "laptop cli")]
+    name: TokenName,
+    /// Days until the token expires.
+    #[serde(default = "default_expires_in_days")]
+    #[garde(range(min = 1, max = 365))]
+    #[schema(minimum = 1, maximum = 365, default = 365)]
+    expires_in_days: i32,
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct ApiTokenResponse {
+    id: Uuid,
+    name: String,
+    created_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+}
+
+impl From<ApiToken> for ApiTokenResponse {
+    fn from(t: ApiToken) -> Self {
+        Self {
+            id: t.id,
+            name: t.name,
+            created_at: t.created_at,
+            expires_at: t.expires_at,
+        }
+    }
+}
+
+#[derive(Serialize, ToSchema)]
+pub struct NewApiTokenResponse {
+    id: Uuid,
+    name: String,
+    /// API token for `Authorization: Bearer <token>`. Returned only once.
+    token: String,
+    created_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+}
+
+#[utoipa::path(
+    post,
+    path = "/tokens",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = CreateApiTokenRequest,
+    responses(
+        (status = CREATED, description = "API token created", body = NewApiTokenResponse),
+        (status = BAD_REQUEST, description = "Malformed JSON",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = FORBIDDEN, description = "An API token was used. Only a session token can create tokens",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
+            body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn create_token(
+    State(state): State<AppState>,
+    auth: SessionUser,
+    AppJson(req): AppJson<CreateApiTokenRequest>,
+) -> Result<(StatusCode, Json<NewApiTokenResponse>), AppError> {
+    req.validate()
+        .map_err(|report| AppError::Validation(report.to_string()))?;
+
+    let token = tokens::generate()?;
+    let stored = repo::insert_api_token(
+        &state.pool,
+        auth.user_id,
+        auth.token_id,
+        req.name.as_str(),
+        &token.hash[..],
+        req.expires_in_days,
+    )
+    .await?
+    // The session was revoked or expired after it was checked.
+    .ok_or(AppError::Unauthorized)?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(NewApiTokenResponse {
+            id: stored.id,
+            name: stored.name,
+            token: token.plaintext,
+            created_at: stored.created_at,
+            expires_at: stored.expires_at,
+        }),
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/tokens",
+    tag = "auth",
+    security(("bearer" = [])),
+    params(PageParams),
+    responses(
+        (status = OK, description = "Active API tokens, newest first. Session tokens are not listed", body = Page<ApiTokenResponse>),
+        (status = BAD_REQUEST, description = "Invalid query parameter or cursor",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = FORBIDDEN, description = "An API token was used. Only a session token can list tokens",
+            body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn list_tokens(
+    State(state): State<AppState>,
+    auth: SessionUser,
+    AppQuery(page): AppQuery<PageParams>,
+) -> Result<Json<Page<ApiTokenResponse>>, AppError> {
+    let limit = page.limit();
+    let after = page.after::<Uuid>()?;
+
+    let rows =
+        repo::list_api_tokens(&state.pool, auth.user_id, after, i64::from(limit) + 1).await?;
+
+    Ok(Json(Page::from_rows(rows, limit, |t| t.id)))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/tokens/{id}",
+    tag = "auth",
+    security(("bearer" = [])),
+    params(("id" = Uuid, Path, description = "API token id")),
+    responses(
+        (status = NO_CONTENT, description = "API token revoked"),
+        (status = BAD_REQUEST, description = "The id is not a valid UUID",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = FORBIDDEN, description = "An API token was used. Only a session token can revoke tokens",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = NOT_FOUND, description = "No active API token with this id for this user",
+            body = ProblemDetails, content_type = "application/problem+json"),
+    ),
+)]
+pub async fn revoke_token(
+    State(state): State<AppState>,
+    auth: SessionUser,
+    AppPath(id): AppPath<Uuid>,
+) -> Result<StatusCode, AppError> {
+    if !repo::revoke_api_token(&state.pool, id, auth.user_id).await? {
+        return Err(AppError::NotFound { resource: "token" });
+    }
+
+    Ok(StatusCode::NO_CONTENT)
 }

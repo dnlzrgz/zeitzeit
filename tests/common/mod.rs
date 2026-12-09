@@ -27,6 +27,7 @@ pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
 pub const LOGOUT: &str = "/api/v1/auth/logout";
 pub const CHANGE_PASSWORD: &str = "/api/v1/auth/password";
+pub const API_TOKENS: &str = "/api/v1/auth/tokens";
 pub const ME: &str = "/api/v1/users/me";
 pub const PROJECTS: &str = "/api/v1/projects";
 pub const TAGS: &str = "/api/v1/tags";
@@ -167,6 +168,23 @@ pub async fn login(app: &TestClient, email: &str, password: &str) -> String {
 pub async fn token_for(app: &TestClient, pool: &PgPool, email: &str) -> String {
     seed_user(pool, email, PASSWORD).await;
     login(app, email, PASSWORD).await
+}
+
+/// Creates an API token with a session token and returns the response body.
+pub async fn create_api_token(app: &TestClient, session: &str, name: &str) -> Value {
+    let res = app
+        .post(API_TOKENS)
+        .bearer(session)
+        .json(&json!({ "name": name }))
+        .send()
+        .await;
+
+    assert_eq!(
+        res.status(),
+        StatusCode::CREATED,
+        "creating API token {name}"
+    );
+    json_body(res).await
 }
 
 pub async fn json_body(res: Response) -> Value {

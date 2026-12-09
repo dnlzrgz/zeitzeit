@@ -29,13 +29,20 @@ CREATE TABLE auth_tokens (
     id uuid PRIMARY KEY DEFAULT uuidv7(),
     user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     kind text NOT NULL CHECK (kind IN ('session', 'api')),
-    name text NOT NULL CHECK (length(btrim(name)) > 0), -- "laptop", "agent", etc
+    name text NOT NULL -- "laptop", "agent", etc
+        CHECK (length(name) BETWEEN 1 AND 100 AND name = btrim(name))
+        CONSTRAINT auth_tokens_name_no_control_chars
+            CHECK (name !~ '[\x01-\x1f\x7f-\x9f]'),
     token_hash bytea NOT NULL UNIQUE, -- SHA-256 of the random token
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     expires_at   timestamptz, -- NULL = never
     revoked_at timestamptz,
-    CHECK (expires_at IS NULL OR expires_at > created_at)
+    CHECK (expires_at IS NULL OR expires_at > created_at),
+    CONSTRAINT auth_tokens_api_expiry CHECK (
+        kind <> 'api'
+        OR (expires_at IS NOT NULL AND expires_at <= created_at + interval '365 days')
+    )
 );
 
 -- For revoking all tokens of a user and for ON DELETE CASCADE when a user is deleted.

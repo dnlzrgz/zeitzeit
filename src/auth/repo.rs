@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{extractor::AuthUser, tokens::TokenKind};
+use super::{ApiToken, extractor::AuthUser, tokens::TokenKind};
 
 /// Stores a token only if the user's password hash is still `verified_hash`.
 /// Returns false when it changed, so nothing was stored.
@@ -105,6 +105,92 @@ pub async fn revoke_token(pool: &PgPool, token_id: Uuid, user_id: Uuid) -> Resul
     .await?;
 
     Ok(())
+}
+
+/// Stores an API token if the session `session_id` is still active. Returns
+/// `None`, and stores nothing, when it was revoked or expired.
+pub async fn insert_api_token(
+    pool: &PgPool,
+    user_id: Uuid,
+    session_id: Uuid,
+    name: &str,
+    token_hash: &[u8],
+    expires_in_days: i32,
+) -> Result<Option<ApiToken>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+
+    // Waits for an uncommitted password change so the next statement sees its
+    // revocations, and a later change revokes this token. In one statement the
+    // recheck after the wait would see only the locked row, not the session.
+    sqlx::query("SELECT FROM users WHERE id = $1 FOR SHARE")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+
+    let token = sqlx::query_as::<_, ApiToken>(
+        "INSERT INTO auth_tokens (user_id, kind, name, token_hash, expires_at)
+         SELECT $1, 'api', $3, $4, now() + make_interval(days => $5)
+          WHERE EXISTS (
+                SELECT FROM auth_tokens
+                 WHERE id = $2 AND user_id = $1
+                   AND revoked_at IS NULL
+                   AND (expires_at IS NULL OR expires_at > now()))
+         RETURNING id, name, created_at, expires_at",
+    )
+    .bind(user_id)
+    .bind(session_id)
+    .bind(name)
+    .bind(token_hash)
+    .bind(expires_in_days)
+    .fetch_optional(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+
+    Ok(token)
+}
+
+/// Returns the user's active API tokens, newest first.
+pub async fn list_api_tokens(
+    pool: &PgPool,
+    user_id: Uuid,
+    after: Option<Uuid>,
+    limit: i64,
+) -> Result<Vec<ApiToken>, sqlx::Error> {
+    sqlx::query_as::<_, ApiToken>(
+        "SELECT id, name, created_at, expires_at
+           FROM auth_tokens
+          WHERE user_id = $1 AND kind = 'api'
+            AND revoked_at IS NULL AND expires_at > now()
+            AND ($2::uuid IS NULL OR id < $2)
+          ORDER BY id DESC
+          LIMIT $3",
+    )
+    .bind(user_id)
+    .bind(after)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+}
+
+/// Revokes one of the user's active API tokens. Returns false if there is none
+/// with that id.
+pub async fn revoke_api_token(
+    pool: &PgPool,
+    token_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE auth_tokens SET revoked_at = now()
+          WHERE id = $1 AND user_id = $2 AND kind = 'api'
+            AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(token_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn delete_stale_tokens(pool: &PgPool) -> Result<u64, sqlx::Error> {

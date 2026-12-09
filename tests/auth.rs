@@ -1,12 +1,13 @@
 mod common;
 
 use axum::http::{StatusCode, header};
+use serde_json::json;
 use sqlx::PgPool;
 use zeitzeit::auth::tokens;
 
 use common::{
-    CHANGE_PASSWORD, LOGOUT, ME, PASSWORD, PROJECTS, TAGS, TIME_ENTRIES, TestClient, TestRequest,
-    assert_problem, login, seed_user, test_app,
+    API_TOKENS, CHANGE_PASSWORD, LOGOUT, ME, PASSWORD, PROJECTS, TAGS, TIME_ENTRIES, TestClient,
+    TestRequest, assert_problem, create_api_token, login, seed_user, test_app, token_for,
 };
 
 const SOME_ID: &str = "00000000-0000-0000-0000-000000000000";
@@ -19,6 +20,7 @@ fn protected_routes() -> Vec<(&'static str, String)> {
         ("GET", ME.to_owned()),
         ("PATCH", ME.to_owned()),
     ];
+    routes.extend(session_only_routes());
     for base in [PROJECTS, TAGS, TIME_ENTRIES] {
         let item = format!("{base}/{SOME_ID}");
         routes.extend([
@@ -34,6 +36,15 @@ fn protected_routes() -> Vec<(&'static str, String)> {
     }
     routes.push(("GET", format!("{TIME_ENTRIES}/current")));
     routes
+}
+
+/// Every route that takes `SessionUser`. Add new session-only routes here.
+fn session_only_routes() -> Vec<(&'static str, String)> {
+    vec![
+        ("POST", API_TOKENS.to_owned()),
+        ("GET", API_TOKENS.to_owned()),
+        ("DELETE", format!("{API_TOKENS}/{SOME_ID}")),
+    ]
 }
 
 fn request(app: &TestClient, method: &str, uri: &str) -> TestRequest {
@@ -98,5 +109,31 @@ async fn every_protected_route_rejects_requests_without_a_valid_token(pool: PgPo
             );
             assert_problem(res, StatusCode::UNAUTHORIZED, &context).await;
         }
+    }
+}
+
+#[sqlx::test]
+async fn session_only_routes_reject_api_tokens_before_reading_the_body(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let session = token_for(&app, &pool, "ada@example.com").await;
+    let api_token = create_api_token(&app, &session, "agent").await["token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    for (method, uri) in session_only_routes() {
+        // An invalid body, so a 403 shows the token is checked first.
+        let res = request(&app, method, &uri)
+            .bearer(&api_token)
+            .json(&json!({ "unknown": true }))
+            .send()
+            .await;
+
+        let context = format!("{method} {uri}");
+        let body = assert_problem(res, StatusCode::FORBIDDEN, &context).await;
+        assert_eq!(
+            body["detail"], "this action needs a session token",
+            "{context}"
+        );
     }
 }

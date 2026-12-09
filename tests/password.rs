@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 use sqlx::PgPool;
 
 use common::{
-    CHANGE_PASSWORD, LOGIN, ME, PASSWORD, TestClient, assert_problem, fixture_hash, login,
-    seed_user, test_app,
+    CHANGE_PASSWORD, LOGIN, ME, PASSWORD, TestClient, assert_problem, create_api_token,
+    fixture_hash, login, seed_user, test_app,
 };
 
 const NEW_PASSWORD: &str = "a brand new passphrase";
@@ -98,18 +98,11 @@ async fn changing_to_the_same_password_still_revokes_other_sessions(pool: PgPool
 #[sqlx::test]
 async fn changing_the_password_revokes_api_tokens_too(pool: PgPool) {
     let app = test_app(pool.clone());
-    let user_id = seed_user(&pool, "ada@example.com", PASSWORD).await;
+    seed_user(&pool, "ada@example.com", PASSWORD).await;
     let current = login(&app, "ada@example.com", PASSWORD).await;
-    sqlx::query(
-        "INSERT INTO auth_tokens (user_id, kind, name, token_hash)
-         VALUES ($1, 'api', 'agent', $2)",
-    )
-    .bind(user_id)
-    .bind(zeitzeit::auth::tokens::token_hash("api-token").as_slice())
-    .execute(&pool)
-    .await
-    .unwrap();
-    assert_eq!(me_status(&app, "api-token").await, StatusCode::OK);
+    let body = create_api_token(&app, &current, "agent").await;
+    let api_token = body["token"].as_str().unwrap();
+    assert_eq!(me_status(&app, api_token).await, StatusCode::OK);
 
     let res = change(
         &app,
@@ -119,7 +112,7 @@ async fn changing_the_password_revokes_api_tokens_too(pool: PgPool) {
     .await;
     assert_eq!(res.status(), StatusCode::NO_CONTENT);
 
-    assert_eq!(me_status(&app, "api-token").await, StatusCode::UNAUTHORIZED);
+    assert_eq!(me_status(&app, api_token).await, StatusCode::UNAUTHORIZED);
 }
 
 #[sqlx::test]

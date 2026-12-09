@@ -5,14 +5,16 @@ use axum::{
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
+use chrono::{DateTime, Utc};
 use tower_governor::{GovernorError, GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::set_header::SetResponseHeaderLayer;
 use utoipa_axum::{
     router::{OpenApiRouter, UtoipaMethodRouterExt},
     routes,
 };
+use uuid::Uuid;
 
-use crate::{config::Config, error::AppError, state::AppState};
+use crate::{config::Config, error::AppError, name::Name, state::AppState};
 
 pub mod cleanup;
 pub mod extractor;
@@ -20,6 +22,17 @@ mod handlers;
 pub mod password;
 mod repo;
 pub mod tokens;
+
+pub type TokenName = Name<100>;
+
+/// An API token row, without its hash.
+#[derive(sqlx::FromRow)]
+pub struct ApiToken {
+    pub id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
 
 pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
     let login_limit = GovernorConfigBuilder::default()
@@ -64,6 +77,8 @@ pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::change_password).map(|route| {
             route.route_layer(GovernorLayer::new(password_limit).error_handler(rate_limited))
         }))
+        .routes(routes!(handlers::create_token, handlers::list_tokens))
+        .routes(routes!(handlers::revoke_token))
         .layer(SetResponseHeaderLayer::overriding(
             header::CACHE_CONTROL,
             HeaderValue::from_static("no-store"),
