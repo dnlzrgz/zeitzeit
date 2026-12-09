@@ -18,7 +18,11 @@ services:
   api:
     environment:
       ZZ_BIND_ADDR: 0.0.0.0:8080
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL}
+      # The db service as seen from inside the compose network. The DATABASE_URL
+      # in .env is for tools on the host.
+      DATABASE_URL: "postgres://${POSTGRES_USER:-zeitzeit}:\
+        ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/\
+        ${POSTGRES_DB:-zeitzeit}"
       RUST_LOG: ${RUST_LOG:-info}
       ZZ_SESSION_TTL_HOURS: ${ZZ_SESSION_TTL_HOURS:-720}
       ZZ_REQUEST_TIMEOUT_SECS: ${ZZ_REQUEST_TIMEOUT_SECS:-15}

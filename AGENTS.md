@@ -29,7 +29,7 @@ src/
   extract.rs     AppJson, AppPath, AppQuery and the `present` PATCH deserializer
   pagination.rs  Cursor pagination shared by every list
   name.rs        Name<MAX>, the newtype for single-line names
-  auth/          Register, login, logout, password change, AuthUser extractor, Argon2, tokens, token cleanup, rate limits
+  auth/          Register, login, logout, password and email change, API tokens, AuthUser and SessionUser extractors, Argon2, token cleanup, rate limits
   users/         User row and DTOs, GET and PATCH /users/me, WeekStart
   projects/      Project CRUD, the template for other CRUD modules
   tags/          Tag CRUD
@@ -46,8 +46,9 @@ If this map disagrees with the code, trust the code and fix the map.
 ## Commands
 
 - `make help` lists the targets. `make check` runs what CI runs. Run it before every commit.
-- Tests need Postgres 19 and `DATABASE_URL`. `make dev-db-up` starts the dev database.
-- To reset the dev database, run `make dev-down`, then `docker volume rm zeitzeit_pgdata`, then `make dev-db-up` and `make migrate`.
+- `make run` and `make test` run the API and the tests in the dev container, which starts the database and leaves it running. CI runs the tests outside Docker, with its own Postgres service.
+- `.env` holds the `POSTGRES_*` settings, and compose builds the database URL from them. So `POSTGRES_PASSWORD` must not contain characters that need escaping in a URL, such as `@ : / % # ?`. Plain `cargo run` and `cargo test` on the host have no database URL.
+- To reset the dev database, run `make dev-down`, then `docker volume rm zeitzeit_pgdata`. The app applies the migrations on its next start, and every test gets a fresh database.
 - Environment variables are documented in `.env.sample`. Don't read or print `.env`. It holds local secrets.
 
 ## Conventions
@@ -62,7 +63,7 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 
 ### Requests and errors
 
-- Middleware layers are set in `router.rs`, and per-route rate limits in `auth/mod.rs`. Authenticated handlers take the `AuthUser` extractor.
+- Middleware layers are set in `router.rs`, and per-route rate limits in `auth/mod.rs`. Authenticated handlers take the `AuthUser` extractor, and handlers that change credentials or tokens take `SessionUser`.
 - Handlers return errors through `AppError`, which renders `application/problem+json` and hides 5xx details. They never return bare statuses or plain text. `error.rs` maps database errors.
 - Some responses are not problem+json on purpose. `/healthz` and `/readyz` return plain text, the request timeout returns 408 with an empty body, and a caught panic returns 500 with the text "Service panicked".
 - `AppError::conflict_on` turns a unique violation of a named index into a 409 with a specific detail. `AppError::invalid_on` does the same for a named CHECK, as a 422.
@@ -87,7 +88,12 @@ New settings go through `RawConfig` into `Config` in `config.rs`, get validation
 
 - Argon2 always runs through `auth::password::Hasher`, which limits concurrent hashes and keeps them off the async runtime. Don't call `spawn_blocking` for Argon2 directly.
 - Tokens and passwords never appear in logs, errors or responses. Only the SHA-256 of a token is stored. Login must not reveal whether an email exists.
-- Login and password change race on the user row. Keep the statement order and the `FOR SHARE` lock in `auth/repo.rs`, whose comments explain them.
+- Register and email change return 409 for a taken email, which reveals that the address is registered. We accept this. The email change checks the current password first, so only someone who knows it gets the 409.
+- API tokens are created only from a session and always expire, after 1 to 365 days. The `auth_tokens_api_expiry` CHECK is the last line of defence.
+- `SessionUser` rejects API tokens with a 403 before the body is read, and `session_only_routes` in `tests/auth.rs` lists its routes. We rejected a `require_session()` call in each handler, which can be forgotten or run after the body is parsed. We also rejected a session-only `AuthUser`, which would have changed every data handler.
+- `/auth/password` and `/auth/email` share one rate limiter, so a stolen session gets one budget per IP for guessing the current password.
+- Login, API token creation, password change and email change race on the user row. Keep the statement order, the `FOR SHARE` locks and the `password_hash` guards in `auth/repo.rs`, whose comments explain them.
+- An email change takes effect right away and keeps the other tokens, because email is not a recovery channel yet. Revisit both once emails can be sent.
 - A new password equal to the current one is accepted and revokes the other tokens like any change. We rejected a 422 for it, because then a 204 would no longer always mean that every other token is revoked.
 
 ### Data access
