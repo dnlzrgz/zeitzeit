@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::extractor::AuthUser;
+use super::{extractor::AuthUser, tokens::TokenKind};
 
 /// Stores a token only if the user's password hash is still `verified_hash`.
 /// Returns false when it changed, so nothing was stored.
@@ -10,7 +10,7 @@ pub async fn insert_token(
     pool: &PgPool,
     user_id: Uuid,
     verified_hash: &str,
-    kind: &str,
+    kind: TokenKind,
     name: &str,
     token_hash: &[u8],
     expires_at: Option<DateTime<Utc>>,
@@ -27,7 +27,7 @@ pub async fn insert_token(
     )
     .bind(user_id)
     .bind(verified_hash)
-    .bind(kind)
+    .bind(kind.as_str())
     .bind(name)
     .bind(token_hash)
     .bind(expires_at)
@@ -83,7 +83,7 @@ pub async fn find_active_token(
     token_hash: &[u8],
 ) -> Result<Option<AuthUser>, sqlx::Error> {
     sqlx::query_as::<_, AuthUser>(
-        "SELECT user_id, id AS token_id
+        "SELECT user_id, id AS token_id, kind
            FROM auth_tokens
           WHERE token_hash = $1
             AND revoked_at IS NULL

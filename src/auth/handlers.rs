@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::{
-    auth::{repo, tokens},
+    auth::{
+        repo,
+        tokens::{self, TokenKind},
+    },
     error::{AppError, ProblemDetails},
     extract::AppJson,
     state::AppState,
@@ -156,7 +159,7 @@ pub async fn login(
         &state.pool,
         user.id,
         &user.password_hash,
-        "session",
+        TokenKind::Session,
         "session",
         &token.hash[..],
         Some(expires_at),

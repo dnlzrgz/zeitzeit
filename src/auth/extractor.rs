@@ -4,11 +4,24 @@ use axum::{
 };
 use uuid::Uuid;
 
-use super::{repo, tokens};
+use super::{
+    repo,
+    tokens::{self, TokenKind},
+};
 use crate::{error::AppError, state::AppState};
 
+/// The user of a valid bearer token of any kind.
 #[derive(sqlx::FromRow)]
 pub struct AuthUser {
+    pub user_id: Uuid,
+    pub token_id: Uuid,
+    #[sqlx(try_from = "String")]
+    pub kind: TokenKind,
+}
+
+/// Like `AuthUser`, but rejects API tokens with a 403. For routes that change
+/// credentials or tokens.
+pub struct SessionUser {
     pub user_id: Uuid,
     pub token_id: Uuid,
 }
@@ -24,6 +37,26 @@ impl FromRequestParts<AppState> for AuthUser {
         repo::find_active_token(&state.pool, &tokens::token_hash(token))
             .await?
             .ok_or(AppError::Unauthorized)
+    }
+}
+
+impl FromRequestParts<AppState> for SessionUser {
+    type Rejection = AppError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let auth = AuthUser::from_request_parts(parts, state).await?;
+        match auth.kind {
+            TokenKind::Session => Ok(SessionUser {
+                user_id: auth.user_id,
+                token_id: auth.token_id,
+            }),
+            TokenKind::Api => Err(AppError::Forbidden(
+                "this action needs a session token".to_owned(),
+            )),
+        }
     }
 }
 
