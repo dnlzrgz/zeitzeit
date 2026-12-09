@@ -218,7 +218,7 @@ pub struct ChangePasswordRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "Wrong current password",
+        (status = FORBIDDEN, description = "Wrong current password, or an API token was used. Only a session token can change the password",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing or unknown fields, or a new password that is too short or too long",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -229,7 +229,7 @@ pub struct ChangePasswordRequest {
 )]
 pub async fn change_password(
     State(state): State<AppState>,
-    auth: AuthUser,
+    auth: SessionUser,
     AppJson(req): AppJson<ChangePasswordRequest>,
 ) -> Result<StatusCode, AppError> {
     req.validate()

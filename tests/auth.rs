@@ -12,11 +12,11 @@ use common::{
 
 const SOME_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// Every route that takes `AuthUser`. Add new protected routes here.
+/// Every route that takes `AuthUser` or `SessionUser`. Add new protected routes
+/// here.
 fn protected_routes() -> Vec<(&'static str, String)> {
     let mut routes = vec![
         ("POST", LOGOUT.to_owned()),
-        ("POST", CHANGE_PASSWORD.to_owned()),
         ("GET", ME.to_owned()),
         ("PATCH", ME.to_owned()),
     ];
@@ -41,6 +41,7 @@ fn protected_routes() -> Vec<(&'static str, String)> {
 /// Every route that takes `SessionUser`. Add new session-only routes here.
 fn session_only_routes() -> Vec<(&'static str, String)> {
     vec![
+        ("POST", CHANGE_PASSWORD.to_owned()),
         ("POST", API_TOKENS.to_owned()),
         ("GET", API_TOKENS.to_owned()),
         ("DELETE", format!("{API_TOKENS}/{SOME_ID}")),
