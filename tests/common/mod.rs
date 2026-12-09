@@ -27,6 +27,7 @@ pub const REGISTER: &str = "/api/v1/auth/register";
 pub const LOGIN: &str = "/api/v1/auth/login";
 pub const LOGOUT: &str = "/api/v1/auth/logout";
 pub const CHANGE_PASSWORD: &str = "/api/v1/auth/password";
+pub const CHANGE_EMAIL: &str = "/api/v1/auth/email";
 pub const API_TOKENS: &str = "/api/v1/auth/tokens";
 pub const ME: &str = "/api/v1/users/me";
 pub const PROJECTS: &str = "/api/v1/projects";

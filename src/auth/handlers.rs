@@ -24,6 +24,13 @@ use super::extractor::{AuthUser, SessionUser};
 
 const MAX_PASSWORD_CHARS: usize = 128;
 
+/// The unique constraint on `users.email`.
+const EMAIL_UNIQUE: &str = "users_email_key";
+
+fn email_conflict(err: sqlx::Error) -> AppError {
+    AppError::conflict_on(err, EMAIL_UNIQUE, "email is already registered")
+}
+
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RegisterRequest {
@@ -96,7 +103,8 @@ pub async fn register(
             timezone: &req.timezone,
         },
     )
-    .await?;
+    .await
+    .map_err(email_conflict)?;
 
     Ok((StatusCode::CREATED, Json(user.into())))
 }
@@ -271,6 +279,79 @@ pub async fn change_password(
 
 fn wrong_current_password() -> AppError {
     AppError::Forbidden("current password is incorrect".to_owned())
+}
+
+#[derive(Deserialize, Validate, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChangeEmailRequest {
+    #[garde(skip)]
+    #[schema(format = Password)]
+    current_password: String,
+    #[garde(email, length(max = 254))]
+    #[schema(format = Email, max_length = 254, example = "ada@example.org")]
+    new_email: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/email",
+    tag = "auth",
+    security(("bearer" = [])),
+    request_body = ChangeEmailRequest,
+    responses(
+        (status = OK, description = "Email changed, and the user's other tokens stay valid. The current email is accepted and changes nothing", body = UserResponse),
+        (status = BAD_REQUEST, description = "Malformed JSON",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = FORBIDDEN, description = "Wrong current password, or an API token was used. Only a session token can change the email",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = CONFLICT, description = "Email already registered by another user",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
+            body = ProblemDetails, content_type = "application/problem+json"),
+        (status = TOO_MANY_REQUESTS, description = "Rate limit exceeded. Shared with password changes",
+            body = ProblemDetails, content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "Seconds to wait before retrying"))),
+    ),
+)]
+pub async fn change_email(
+    State(state): State<AppState>,
+    auth: SessionUser,
+    AppJson(mut req): AppJson<ChangeEmailRequest>,
+) -> Result<Json<UserResponse>, AppError> {
+    req.new_email = normalize_email(&req.new_email);
+    req.validate()
+        .map_err(|report| AppError::Validation(report.to_string()))?;
+
+    if req.current_password.chars().count() > MAX_PASSWORD_CHARS {
+        return Err(wrong_current_password());
+    }
+
+    let user = users::repo::find_by_id(&state.pool, auth.user_id)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+
+    if !state
+        .hasher
+        .verify(req.current_password, Some(user.password_hash.clone()))
+        .await?
+    {
+        return Err(wrong_current_password());
+    }
+
+    let user = repo::change_email(
+        &state.pool,
+        auth.user_id,
+        &user.password_hash,
+        &req.new_email,
+    )
+    .await
+    .map_err(email_conflict)?
+    // A concurrent change replaced the hash that was just verified.
+    .ok_or_else(wrong_current_password)?;
+
+    Ok(Json(user.into()))
 }
 
 fn default_expires_in_days() -> i32 {

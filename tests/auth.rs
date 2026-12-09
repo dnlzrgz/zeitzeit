@@ -6,8 +6,9 @@ use sqlx::PgPool;
 use zeitzeit::auth::tokens;
 
 use common::{
-    API_TOKENS, CHANGE_PASSWORD, LOGOUT, ME, PASSWORD, PROJECTS, TAGS, TIME_ENTRIES, TestClient,
-    TestRequest, assert_problem, create_api_token, login, seed_user, test_app, token_for,
+    API_TOKENS, CHANGE_EMAIL, CHANGE_PASSWORD, LOGOUT, ME, PASSWORD, PROJECTS, TAGS, TIME_ENTRIES,
+    TestClient, TestRequest, assert_problem, create_api_token, login, seed_user, test_app,
+    token_for,
 };
 
 const SOME_ID: &str = "00000000-0000-0000-0000-000000000000";
@@ -42,6 +43,7 @@ fn protected_routes() -> Vec<(&'static str, String)> {
 fn session_only_routes() -> Vec<(&'static str, String)> {
     vec![
         ("POST", CHANGE_PASSWORD.to_owned()),
+        ("POST", CHANGE_EMAIL.to_owned()),
         ("POST", API_TOKENS.to_owned()),
         ("GET", API_TOKENS.to_owned()),
         ("DELETE", format!("{API_TOKENS}/{SOME_ID}")),

@@ -75,7 +75,8 @@ async fn duplicate_email_is_a_conflict_even_with_different_case(pool: PgPool) {
     let mut second_body = valid_body();
     second_body["email"] = json!(" ADA@example.com ");
     let second = app.post(REGISTER).json(&second_body).send().await;
-    assert_problem(second, StatusCode::CONFLICT, "same email, other case").await;
+    let body = assert_problem(second, StatusCode::CONFLICT, "same email, other case").await;
+    assert_eq!(body["detail"], "email is already registered");
     assert_eq!(user_count(&pool).await, 1);
 }
 

@@ -3,6 +3,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use super::{ApiToken, extractor::AuthUser, tokens::TokenKind};
+use crate::users::User;
 
 /// Stores a token only if the user's password hash is still `verified_hash`.
 /// Returns false when it changed, so nothing was stored.
@@ -76,6 +77,27 @@ pub async fn change_password(
     tx.commit().await?;
 
     Ok(true)
+}
+
+/// Sets a new email. Returns `None`, and changes nothing, if the stored
+/// password hash is no longer `verified_hash`.
+pub async fn change_email(
+    pool: &PgPool,
+    user_id: Uuid,
+    verified_hash: &str,
+    email: &str,
+) -> Result<Option<User>, sqlx::Error> {
+    sqlx::query_as::<_, User>(
+        "UPDATE users SET email = $3
+          WHERE id = $1 AND password_hash = $2
+         RETURNING id, email, display_name, password_hash, timezone,
+                   week_start, created_at, updated_at",
+    )
+    .bind(user_id)
+    .bind(verified_hash)
+    .bind(email)
+    .fetch_optional(pool)
+    .await
 }
 
 pub async fn find_active_token(

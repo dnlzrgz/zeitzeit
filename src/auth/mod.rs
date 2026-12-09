@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::anyhow;
 use axum::{
@@ -47,11 +47,16 @@ pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
         .finish()
         .expect("register rate limit config is valid");
 
-    let password_limit = GovernorConfigBuilder::default()
-        .const_per_second(config.login.interval_secs)
-        .const_burst_size(config.login.burst_size)
-        .finish()
-        .expect("login rate limit config is valid");
+    // Shared by every route that checks the current password, so they have
+    // one guessing budget per IP.
+    let password_limit = Arc::new(
+        GovernorConfigBuilder::default()
+            .const_per_second(config.login.interval_secs)
+            .const_burst_size(config.login.burst_size)
+            .finish()
+            .expect("login rate limit config is valid"),
+    );
+    let email_limit = Arc::clone(&password_limit);
 
     let login_limiter = login_limit.limiter().clone();
     let password_limiter = password_limit.limiter().clone();
@@ -76,6 +81,9 @@ pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
         .routes(routes!(handlers::logout))
         .routes(routes!(handlers::change_password).map(|route| {
             route.route_layer(GovernorLayer::new(password_limit).error_handler(rate_limited))
+        }))
+        .routes(routes!(handlers::change_email).map(|route| {
+            route.route_layer(GovernorLayer::new(email_limit).error_handler(rate_limited))
         }))
         .routes(routes!(handlers::create_token, handlers::list_tokens))
         .routes(routes!(handlers::revoke_token))
