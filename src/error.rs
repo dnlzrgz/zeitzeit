@@ -7,22 +7,46 @@ use axum::{
 use serde::Serialize;
 
 /// The only error type that turns into an HTTP response.
+///
+/// A problem that clients must tell apart from others with the same status
+/// gets its own variant and `ErrorCode`.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    /// The resource in the URL doesn't exist or belongs to another user.
     #[error("{resource} not found")]
     NotFound { resource: &'static str },
+    /// A project id in the request body doesn't exist for this user.
+    #[error("project not found")]
+    ProjectNotFound,
+    /// A tag id in the request body doesn't exist for this user.
+    #[error("tag not found")]
+    TagNotFound,
     #[error("{0}")]
     BadRequest(String),
     #[error("{0}")]
     Validation(String),
-    #[error("{0}")]
-    Conflict(String),
+    #[error("email is already registered")]
+    EmailTaken,
+    #[error("a project with this name already exists")]
+    ProjectNameTaken,
+    #[error("a tag with this name already exists")]
+    TagNameTaken,
+    #[error("project is archived")]
+    ProjectArchived,
+    #[error("a timer is already running")]
+    TimerRunning,
+    #[error("no timer is running")]
+    NoTimerRunning,
     #[error("method not allowed")]
     MethodNotAllowed,
     #[error("authentication required")]
     Unauthorized,
-    #[error("{0}")]
-    Forbidden(String),
+    #[error("this action needs a session token")]
+    SessionRequired,
+    #[error("current password is incorrect")]
+    WrongCurrentPassword,
+    #[error("registration is closed")]
+    RegistrationClosed,
     #[error("too many requests")]
     TooManyRequests,
     #[error(transparent)]
@@ -37,25 +61,81 @@ pub enum AppError {
     Internal(#[from] anyhow::Error),
 }
 
+/// Machine-readable error codes, sent as `code` in every problem details body.
+///
+/// Codes are part of the API contract. Clients match on them, so a code is
+/// never renamed or given a new meaning. New codes can be added at any time,
+/// so a client treats a code it doesn't know like any other error with the
+/// same HTTP status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    BadRequest,
+    Unauthorized,
+    SessionRequired,
+    WrongCurrentPassword,
+    RegistrationClosed,
+    NotFound,
+    ProjectNotFound,
+    TagNotFound,
+    MethodNotAllowed,
+    Conflict,
+    EmailTaken,
+    ProjectNameTaken,
+    TagNameTaken,
+    ProjectArchived,
+    TimerRunning,
+    NoTimerRunning,
+    PayloadTooLarge,
+    UnsupportedMediaType,
+    ValidationFailed,
+    RateLimited,
+    InternalError,
+    ServiceUnavailable,
+}
+
+impl ErrorCode {
+    /// Returns the generic code for a status picked by an extractor rejection
+    /// or a database error.
+    fn for_status(status: StatusCode) -> Self {
+        match status {
+            StatusCode::NOT_FOUND => Self::NotFound,
+            StatusCode::CONFLICT => Self::Conflict,
+            StatusCode::PAYLOAD_TOO_LARGE => Self::PayloadTooLarge,
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => Self::UnsupportedMediaType,
+            StatusCode::UNPROCESSABLE_ENTITY => Self::ValidationFailed,
+            StatusCode::SERVICE_UNAVAILABLE => Self::ServiceUnavailable,
+            status if status.is_server_error() => Self::InternalError,
+            _ => Self::BadRequest,
+        }
+    }
+}
+
 /// RFC 9457 problem details.
+///
+/// `type` is always `about:blank`, because a self-hosted instance has no stable
+/// URL to publish problem types at. `code` identifies the problem instead.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 pub struct ProblemDetails {
     #[serde(rename = "type")]
     kind: &'static str,
     title: &'static str,
     status: u16,
+    /// What went wrong, for programs. Match on this, never on `detail`.
+    code: ErrorCode,
+    /// What went wrong, for people. The wording can change.
     detail: String,
 }
 
 impl AppError {
     /// Like `From<sqlx::Error>`, but a unique violation of `constraint`
-    /// becomes a 409 with `detail`.
-    pub fn conflict_on(err: sqlx::Error, constraint: &str, detail: &str) -> AppError {
+    /// becomes `conflict`, which should be a 409 variant.
+    pub fn conflict_on(err: sqlx::Error, constraint: &str, conflict: AppError) -> AppError {
         match &err {
             sqlx::Error::Database(cause)
                 if cause.is_unique_violation() && cause.constraint() == Some(constraint) =>
             {
-                AppError::Conflict(detail.to_owned())
+                conflict
             }
             _ => err.into(),
         }
@@ -75,16 +155,40 @@ impl AppError {
         }
     }
 
-    fn status_and_detail(&self) -> (StatusCode, String) {
+    fn status_code_and_detail(&self) -> (StatusCode, ErrorCode, String) {
+        // For variants whose status and code never change. Their detail is
+        // the `#[error]` text.
+        let fixed = |status, code| (status, code, self.to_string());
+
         match self {
-            AppError::NotFound { .. } => (StatusCode::NOT_FOUND, self.to_string()),
-            AppError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
-            AppError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, self.to_string()),
-            AppError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
-            AppError::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, self.to_string()),
-            AppError::Unauthorized => (StatusCode::UNAUTHORIZED, self.to_string()),
-            AppError::Forbidden(_) => (StatusCode::FORBIDDEN, self.to_string()),
-            AppError::TooManyRequests => (StatusCode::TOO_MANY_REQUESTS, self.to_string()),
+            AppError::NotFound { .. } => fixed(StatusCode::NOT_FOUND, ErrorCode::NotFound),
+            AppError::ProjectNotFound => fixed(StatusCode::NOT_FOUND, ErrorCode::ProjectNotFound),
+            AppError::TagNotFound => fixed(StatusCode::NOT_FOUND, ErrorCode::TagNotFound),
+            AppError::BadRequest(_) => fixed(StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            AppError::Validation(_) => fixed(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                ErrorCode::ValidationFailed,
+            ),
+            AppError::EmailTaken => fixed(StatusCode::CONFLICT, ErrorCode::EmailTaken),
+            AppError::ProjectNameTaken => fixed(StatusCode::CONFLICT, ErrorCode::ProjectNameTaken),
+            AppError::TagNameTaken => fixed(StatusCode::CONFLICT, ErrorCode::TagNameTaken),
+            AppError::ProjectArchived => fixed(StatusCode::CONFLICT, ErrorCode::ProjectArchived),
+            AppError::TimerRunning => fixed(StatusCode::CONFLICT, ErrorCode::TimerRunning),
+            AppError::NoTimerRunning => fixed(StatusCode::CONFLICT, ErrorCode::NoTimerRunning),
+            AppError::MethodNotAllowed => {
+                fixed(StatusCode::METHOD_NOT_ALLOWED, ErrorCode::MethodNotAllowed)
+            }
+            AppError::Unauthorized => fixed(StatusCode::UNAUTHORIZED, ErrorCode::Unauthorized),
+            AppError::SessionRequired => fixed(StatusCode::FORBIDDEN, ErrorCode::SessionRequired),
+            AppError::WrongCurrentPassword => {
+                fixed(StatusCode::FORBIDDEN, ErrorCode::WrongCurrentPassword)
+            }
+            AppError::RegistrationClosed => {
+                fixed(StatusCode::FORBIDDEN, ErrorCode::RegistrationClosed)
+            }
+            AppError::TooManyRequests => {
+                fixed(StatusCode::TOO_MANY_REQUESTS, ErrorCode::RateLimited)
+            }
             AppError::Json(rejection) => {
                 let status = rejection.status();
                 let detail = match status {
@@ -97,17 +201,30 @@ impl AppError {
                     _ => "invalid request body".to_owned(),
                 };
 
-                (status, detail)
+                (status, ErrorCode::for_status(status), detail)
             }
-            AppError::Path(rejection) => match rejection.status() {
-                // Wrong number of params or an unsupported type.
-                status if status.is_server_error() => (status, "internal server error".to_owned()),
-                status => (status, rejection.body_text()),
-            },
-            AppError::Query(rejection) => (rejection.status(), rejection.body_text()),
-            AppError::Database(err) => db_status_and_detail(err),
+            AppError::Path(rejection) => {
+                let status = rejection.status();
+                let detail = if status.is_server_error() {
+                    // Wrong number of params or an unsupported type.
+                    "internal server error".to_owned()
+                } else {
+                    rejection.body_text()
+                };
+
+                (status, ErrorCode::for_status(status), detail)
+            }
+            AppError::Query(rejection) => {
+                let status = rejection.status();
+                (status, ErrorCode::for_status(status), rejection.body_text())
+            }
+            AppError::Database(err) => {
+                let (status, detail) = db_status_and_detail(err);
+                (status, ErrorCode::for_status(status), detail)
+            }
             AppError::Internal(_) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
+                ErrorCode::InternalError,
                 "internal server error".to_owned(),
             ),
         }
@@ -152,7 +269,7 @@ fn db_status_and_detail(err: &sqlx::Error) -> (StatusCode, String) {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
-        let (status, detail) = self.status_and_detail();
+        let (status, code, detail) = self.status_code_and_detail();
 
         if status.is_server_error() {
             tracing::error!(error = ?self, "request failed");
@@ -162,6 +279,7 @@ impl IntoResponse for AppError {
             kind: "about:blank",
             title: status.canonical_reason().unwrap_or("Error"),
             status: status.as_u16(),
+            code,
             detail,
         };
 

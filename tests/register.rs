@@ -79,6 +79,7 @@ async fn duplicate_email_is_a_conflict_even_with_different_case(pool: PgPool) {
     let second = app.post(REGISTER).json(&second_body).send().await;
     let body = assert_problem(second, StatusCode::CONFLICT, "same email, other case").await;
     assert_eq!(body["detail"], "email is already registered");
+    assert_eq!(body["code"], "email_taken");
     assert_eq!(user_count(&pool).await, 1);
 }
 
@@ -101,6 +102,7 @@ async fn closed_registration_is_forbidden_before_reading_the_body(pool: PgPool) 
         let res = app.post(REGISTER).json(&body).send().await;
         let problem = assert_problem(res, StatusCode::FORBIDDEN, case).await;
         assert_eq!(problem["detail"], "registration is closed", "{case}");
+        assert_eq!(problem["code"], "registration_closed", "{case}");
     }
 
     assert_eq!(user_count(&pool).await, 1);

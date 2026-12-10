@@ -18,6 +18,7 @@ async fn unknown_routes_are_problem_json_404s(pool: PgPool) {
     let res = app.get("/api/v1/nope").send().await;
     let body = assert_problem(res, StatusCode::NOT_FOUND, "unknown route").await;
     assert_eq!(body["detail"], "route not found");
+    assert_eq!(body["code"], "not_found");
 
     // Inside a nested router, which inherits the fallback.
     let res = app.get(&format!("{PROJECTS}/{SOME_ID}/")).send().await;
@@ -33,6 +34,7 @@ async fn wrong_methods_are_problem_json_405s_with_an_allow_header(pool: PgPool) 
     assert!(allow.contains("PATCH"), "Allow was {allow:?}");
     let body = assert_problem(res, StatusCode::METHOD_NOT_ALLOWED, "PUT").await;
     assert_eq!(body["detail"], "method not allowed");
+    assert_eq!(body["code"], "method_not_allowed");
 }
 
 #[sqlx::test]
@@ -49,5 +51,6 @@ async fn transient_database_errors_are_503s_with_retry_after(pool: PgPool) {
         assert_eq!(res.headers()[header::RETRY_AFTER], "2", "{sql}");
         let body = assert_problem(res, StatusCode::SERVICE_UNAVAILABLE, sql).await;
         assert_eq!(body["detail"], "service temporarily unavailable");
+        assert_eq!(body["code"], "service_unavailable", "{sql}");
     }
 }

@@ -78,6 +78,7 @@ pub fn build_router(state: AppState) -> Router {
 #[utoipa::path(
     get,
     path = "/healthz",
+    operation_id = "check_health",
     tag = "health",
     responses(
         (status = OK, description = "The process is running", body = String,
@@ -92,6 +93,7 @@ async fn healthz() -> &'static str {
 #[utoipa::path(
     get,
     path = "/readyz",
+    operation_id = "check_readiness",
     tag = "health",
     responses(
         (status = OK, description = "Ready to serve requests", body = String,

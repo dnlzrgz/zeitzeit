@@ -202,7 +202,8 @@ pub async fn json_body(res: Response) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-/// Asserts the response is an RFC 9457 problem document with a non-empty detail.
+/// Asserts the response is an RFC 9457 problem document with a code and a
+/// non-empty detail.
 pub async fn assert_problem(res: Response, expected: StatusCode, context: &str) -> Value {
     assert_eq!(res.status(), expected, "{context}: wrong status");
     assert_eq!(
@@ -212,6 +213,10 @@ pub async fn assert_problem(res: Response, expected: StatusCode, context: &str) 
     );
 
     let body = json_body(res).await;
+    assert!(
+        body["code"].as_str().is_some_and(|code| !code.is_empty()),
+        "{context}: missing code in {body}"
+    );
     assert!(
         body["detail"]
             .as_str()

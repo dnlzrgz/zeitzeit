@@ -66,7 +66,12 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 - Middleware layers are set in `router.rs`, and per-route rate limits in `auth/mod.rs`. Authenticated handlers take the `AuthUser` extractor, and handlers that change credentials or tokens take `SessionUser`.
 - Handlers return errors through `AppError`, which renders `application/problem+json` and hides 5xx details. They never return bare statuses or plain text. `error.rs` maps database errors.
 - Some responses are not problem+json on purpose. `/healthz` and `/readyz` return plain text, the request timeout returns 408 with an empty body, and a caught panic returns 500 with the text "Service panicked".
-- `AppError::conflict_on` turns a unique violation of a named index into a 409 with a specific detail. `AppError::invalid_on` does the same for a named CHECK, as a 422.
+- Every problem+json body has a `code` from `ErrorCode`. Clients match on `code` and never on `detail`, so a code is never renamed or given a new meaning, but a detail can be reworded.
+- New codes can be added at any time without a new API version. A client treats a code it doesn't know like the generic error for the HTTP status, so a Rust client needs a fallback variant marked `#[serde(other)]` in its code enum. Without it, any new code would break deserialization in older clients.
+- A problem that clients must tell apart from others with the same status gets its own `AppError` unit variant and code, like `TimerRunning` and `ProjectArchived` on 409. Its text lives in `#[error]` and its status and code in `status_code_and_detail`. Other errors get a generic code for their status, like `not_found` or `validation_failed`. We rejected passing a code and a detail at each call site, which lets one code drift to different texts or statuses.
+- `not_found` is for the resource in the URL. An unknown project or tag id in the body is `project_not_found` or `tag_not_found`, so a client knows which id it sent was wrong.
+- `type` is always `about:blank`. RFC 9457 prefers a URL per problem type, but a self-hosted instance has no stable place to publish them.
+- `AppError::conflict_on` turns a unique violation of a named index into the given 409 variant. `AppError::invalid_on` turns a violation of a named CHECK into a 422 with a specific detail.
 
 ### OpenAPI
 
@@ -74,10 +79,11 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 
 - Register routes with `OpenApiRouter::routes(routes!(handler))` and give each handler a `#[utoipa::path]`. A plain `.route(...)` leaves the route out of the spec. Per-route layers go through `routes!(handler).map(...)`, as in `auth/mod.rs`.
 - The `path` in `#[utoipa::path]` is relative to the module's nest in `router.rs`.
+- Every `#[utoipa::path]` sets an `operation_id` in snake_case, a verb and usually a noun, like `create_project`, `start_timer` or `login`. utoipa would default to the function name, which repeats across modules, and generated clients key on the id. Ids are part of the API contract, so renaming a handler must not change them.
 - DTOs derive `ToSchema`, and newtypes declare their wire type, as `WeekStart` does.
 - `#[schema]` limits copy the `#[garde]` or newtype rules by hand, so keep them in sync. utoipa only takes a literal pattern, so every `Name` field repeats its `#[schema]`. Copy it from `CreateProjectRequest`.
 - Authenticated routes declare `security(("bearer" = []))`.
-- List every error status a handler can return, with `body = ProblemDetails` and `content_type = "application/problem+json"`. Rate-limited routes also document `Retry-After` on 429. Errors any route can return (413, 415, 503) are not listed.
+- List every error status a handler can return, with `body = ProblemDetails` and `content_type = "application/problem+json"`. A description names the specific codes it covers, like ``"No timer is running (`no_timer_running`)"``. Rate-limited routes also document `Retry-After` on 429. Errors any route can return (413, 415, 503) are not listed.
 - Each handler lists its own errors in its own words. Shared `IntoResponses` and `ToResponse` types were rejected because `routes!` doesn't collect the schemas they reference, which leaves `ProblemDetails` unregistered or `$ref`s dangling.
 
 ### Configuration

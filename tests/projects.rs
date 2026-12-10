@@ -98,6 +98,7 @@ async fn duplicate_project_name_is_a_conflict_even_with_different_case(pool: PgP
     let res = post_project(&app, &token, "zeitzeit").await;
     let body = assert_problem(res, StatusCode::CONFLICT, "same name, other case").await;
     assert_eq!(body["detail"], "a project with this name already exists");
+    assert_eq!(body["code"], "project_name_taken");
 }
 
 #[sqlx::test]
@@ -306,6 +307,7 @@ async fn renaming_to_an_existing_name_is_a_conflict_but_changing_case_is_not(poo
     let res = patch_project(&app, &token, &id, &json!({ "name": "other" })).await;
     let body = assert_problem(res, StatusCode::CONFLICT, "another project's name").await;
     assert_eq!(body["detail"], "a project with this name already exists");
+    assert_eq!(body["code"], "project_name_taken");
 
     let res = patch_project(&app, &token, &id, &json!({ "name": "zeitzeit" })).await;
     assert_eq!(res.status(), StatusCode::OK);

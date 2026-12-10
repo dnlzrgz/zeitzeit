@@ -56,11 +56,9 @@ fn not_found() -> AppError {
 /// can turn the constraint it expects into a specific error.
 fn write_error(err: repo::WriteError, db: impl FnOnce(sqlx::Error) -> AppError) -> AppError {
     match err {
-        repo::WriteError::ProjectNotFound => AppError::NotFound {
-            resource: "project",
-        },
-        repo::WriteError::ProjectArchived => AppError::Conflict("project is archived".to_owned()),
-        repo::WriteError::TagNotFound => AppError::NotFound { resource: "tag" },
+        repo::WriteError::ProjectNotFound => AppError::ProjectNotFound,
+        repo::WriteError::ProjectArchived => AppError::ProjectArchived,
+        repo::WriteError::TagNotFound => AppError::TagNotFound,
         repo::WriteError::Db(err) => db(err),
     }
 }
@@ -103,6 +101,7 @@ pub struct CreateTimeEntryRequest {
 #[utoipa::path(
     post,
     path = "/",
+    operation_id = "create_time_entry",
     tag = "time entries",
     security(("bearer" = [])),
     request_body = CreateTimeEntryRequest,
@@ -113,9 +112,9 @@ pub struct CreateTimeEntryRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = NOT_FOUND, description = "No such project or tag for this user",
+        (status = NOT_FOUND, description = "No such project (`project_not_found`) or tag (`tag_not_found`) for this user",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "The project is archived",
+        (status = CONFLICT, description = "The project is archived (`project_archived`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields, or stopped_at not after started_at",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -168,6 +167,7 @@ pub struct StartTimerRequest {
 #[utoipa::path(
     post,
     path = "/start",
+    operation_id = "start_timer",
     tag = "time entries",
     security(("bearer" = [])),
     request_body = StartTimerRequest,
@@ -178,9 +178,9 @@ pub struct StartTimerRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = NOT_FOUND, description = "No such project or tag for this user",
+        (status = NOT_FOUND, description = "No such project (`project_not_found`) or tag (`tag_not_found`) for this user",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "A timer is already running, or the project is archived",
+        (status = CONFLICT, description = "A timer is already running (`timer_running`), or the project is archived (`project_archived`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Unknown or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -202,7 +202,7 @@ pub async fn start(
         .await
         .map_err(|err| {
             write_error(err, |err| {
-                AppError::conflict_on(err, ONE_RUNNING, "a timer is already running")
+                AppError::conflict_on(err, ONE_RUNNING, AppError::TimerRunning)
             })
         })?;
 
@@ -212,13 +212,14 @@ pub async fn start(
 #[utoipa::path(
     post,
     path = "/stop",
+    operation_id = "stop_timer",
     tag = "time entries",
     security(("bearer" = [])),
     responses(
         (status = OK, description = "The running timer, stopped now (server clock)", body = TimeEntryResponse),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "No timer is running",
+        (status = CONFLICT, description = "No timer is running (`no_timer_running`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "The timer's started_at is in the future",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -233,7 +234,7 @@ pub async fn stop(
         .map_err(|err| {
             AppError::invalid_on(err, STOPPED_AFTER_STARTED, STOPPED_AFTER_STARTED_DETAIL)
         })?
-        .ok_or_else(|| AppError::Conflict("no timer is running".to_owned()))?;
+        .ok_or(AppError::NoTimerRunning)?;
 
     Ok(Json(entry.into()))
 }
@@ -241,6 +242,7 @@ pub async fn stop(
 #[utoipa::path(
     get,
     path = "/current",
+    operation_id = "get_current_timer",
     tag = "time entries",
     security(("bearer" = [])),
     responses(
@@ -267,6 +269,7 @@ pub async fn current(
 #[utoipa::path(
     get,
     path = "/{id}",
+    operation_id = "get_time_entry",
     tag = "time entries",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Time entry id")),
@@ -311,6 +314,7 @@ pub struct ListTimeEntriesQuery {
 #[utoipa::path(
     get,
     path = "/",
+    operation_id = "list_time_entries",
     tag = "time entries",
     security(("bearer" = [])),
     params(ListTimeEntriesQuery, PageParams),
@@ -395,6 +399,7 @@ pub struct UpdateTimeEntryRequest {
 #[utoipa::path(
     patch,
     path = "/{id}",
+    operation_id = "update_time_entry",
     tag = "time entries",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Time entry id")),
@@ -405,9 +410,9 @@ pub struct UpdateTimeEntryRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = NOT_FOUND, description = "No such time entry, project or tag for this user",
+        (status = NOT_FOUND, description = "No such time entry (`not_found`), project (`project_not_found`) or tag (`tag_not_found`) for this user",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "The new project is archived",
+        (status = CONFLICT, description = "The new project is archived (`project_archived`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Unknown, null or invalid fields, or stopped_at not after started_at",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -446,6 +451,7 @@ pub async fn update(
 #[utoipa::path(
     delete,
     path = "/{id}",
+    operation_id = "delete_time_entry",
     tag = "time entries",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Time entry id")),

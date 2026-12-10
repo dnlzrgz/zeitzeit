@@ -240,9 +240,11 @@ async fn unknown_or_foreign_projects_and_tags_are_not_found_and_nothing_is_writt
     let res = post_entry(&app, &ada, &with("project_id", json!(bobs_project))).await;
     let body = assert_problem(res, StatusCode::NOT_FOUND, "foreign project").await;
     assert_eq!(body["detail"], "project not found");
+    assert_eq!(body["code"], "project_not_found");
     let res = post_entry(&app, &ada, &with("tag_ids", json!([adas_tag, bobs_tag]))).await;
     let body = assert_problem(res, StatusCode::NOT_FOUND, "one foreign tag").await;
     assert_eq!(body["detail"], "tag not found");
+    assert_eq!(body["code"], "tag_not_found");
     let res = start(&app, &ada, &json!({ "tag_ids": [bobs_tag] })).await;
     assert_problem(res, StatusCode::NOT_FOUND, "start with a foreign tag").await;
     assert_eq!(
@@ -298,6 +300,7 @@ async fn timer_starts_shows_as_current_and_stops(pool: PgPool) {
     let res = app.post(STOP).bearer(&token).send().await;
     let body = assert_problem(res, StatusCode::CONFLICT, "second stop").await;
     assert_eq!(body["detail"], "no timer is running");
+    assert_eq!(body["code"], "no_timer_running");
 }
 
 #[sqlx::test]
@@ -310,6 +313,7 @@ async fn starting_while_a_timer_runs_is_a_conflict(pool: PgPool) {
     let res = start(&app, &token, &json!({ "description": "second" })).await;
     let body = assert_problem(res, StatusCode::CONFLICT, "second start").await;
     assert_eq!(body["detail"], "a timer is already running");
+    assert_eq!(body["code"], "timer_running");
 
     assert_eq!(count_entries(&pool).await, 1);
     let res = app.get(CURRENT).bearer(&token).send().await;
@@ -333,6 +337,7 @@ async fn concurrent_starts_leave_exactly_one_running_timer(pool: PgPool) {
             // The specific detail, not the generic unique-violation one.
             let body = assert_problem(res, StatusCode::CONFLICT, "losing start").await;
             assert_eq!(body["detail"], "a timer is already running");
+            assert_eq!(body["code"], "timer_running");
         }
     }
 
@@ -380,6 +385,7 @@ async fn archived_projects_take_no_new_entries_but_keep_existing_ones_editable(p
     let res = post_entry(&app, &token, &on_old).await;
     let body = assert_problem(res, StatusCode::CONFLICT, "create").await;
     assert_eq!(body["detail"], "project is archived");
+    assert_eq!(body["code"], "project_archived");
     let res = start(&app, &token, &json!({ "project_id": old })).await;
     assert_problem(res, StatusCode::CONFLICT, "start").await;
     let res = patch_entry(&app, &token, id_of(&other), &json!({ "project_id": old })).await;

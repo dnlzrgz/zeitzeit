@@ -16,6 +16,7 @@ use crate::{
 #[utoipa::path(
     get,
     path = "/me",
+    operation_id = "get_me",
     tag = "users",
     security(("bearer" = [])),
     responses(
@@ -51,6 +52,7 @@ pub struct UpdateUserRequest {
 #[utoipa::path(
       patch,
       path = "/me",
+      operation_id = "update_me",
       tag = "users",
       security(("bearer" = [])),
       request_body = UpdateUserRequest,

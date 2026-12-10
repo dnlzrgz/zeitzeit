@@ -20,7 +20,7 @@ use crate::{
 const NAME_UNIQUE: &str = "projects_user_name_uq";
 
 fn name_conflict(err: sqlx::Error) -> AppError {
-    AppError::conflict_on(err, NAME_UNIQUE, "a project with this name already exists")
+    AppError::conflict_on(err, NAME_UNIQUE, AppError::ProjectNameTaken)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -33,6 +33,7 @@ pub struct CreateProjectRequest {
 #[utoipa::path(
     post,
     path = "/",
+    operation_id = "create_project",
     tag = "projects",
     security(("bearer" = [])),
     request_body = CreateProjectRequest,
@@ -43,7 +44,7 @@ pub struct CreateProjectRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "A project with this name already exists (case-insensitive, archived projects included)",
+        (status = CONFLICT, description = "A project with this name already exists, case-insensitive and archived projects included (`project_name_taken`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -76,6 +77,7 @@ pub async fn create(
 #[utoipa::path(
     get,
     path = "/{id}",
+    operation_id = "get_project",
     tag = "projects",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Project id")),
@@ -114,6 +116,7 @@ pub struct ListProjectsQuery {
 #[utoipa::path(
     get,
     path = "/",
+    operation_id = "list_projects",
     tag = "projects",
     security(("bearer" = [])),
     params(ListProjectsQuery, PageParams),
@@ -162,6 +165,7 @@ pub struct UpdateProjectRequest {
 #[utoipa::path(
     patch,
     path = "/{id}",
+    operation_id = "update_project",
     tag = "projects",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Project id")),
@@ -174,7 +178,7 @@ pub struct UpdateProjectRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = NOT_FOUND, description = "No such project for this user",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "A project with this name already exists (case-insensitive, archived projects included)",
+        (status = CONFLICT, description = "A project with this name already exists, case-insensitive and archived projects included (`project_name_taken`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Unknown, null or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -205,6 +209,7 @@ pub async fn update(
 #[utoipa::path(
     delete,
     path = "/{id}",
+    operation_id = "delete_project",
     tag = "projects",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Project id")),

@@ -138,5 +138,6 @@ async fn session_only_routes_reject_api_tokens_before_reading_the_body(pool: PgP
             body["detail"], "this action needs a session token",
             "{context}"
         );
+        assert_eq!(body["code"], "session_required", "{context}");
     }
 }

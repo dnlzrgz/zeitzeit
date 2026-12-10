@@ -28,7 +28,7 @@ const MAX_PASSWORD_CHARS: usize = 128;
 const EMAIL_UNIQUE: &str = "users_email_key";
 
 fn email_conflict(err: sqlx::Error) -> AppError {
-    AppError::conflict_on(err, EMAIL_UNIQUE, "email is already registered")
+    AppError::conflict_on(err, EMAIL_UNIQUE, AppError::EmailTaken)
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
@@ -69,15 +69,16 @@ impl RegisterRequest {
 #[utoipa::path(
     post,
     path = "/register",
+    operation_id = "register",
     tag = "auth",
     request_body = RegisterRequest,
     responses(
         (status = CREATED, description = "User created", body = UserResponse),
         (status = BAD_REQUEST, description = "Malformed JSON",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "Registration is closed on this instance",
+        (status = FORBIDDEN, description = "Registration is closed on this instance (`registration_closed`)",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "Email already registered",
+        (status = CONFLICT, description = "Email already registered (`email_taken`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -131,6 +132,7 @@ pub struct LoginResponse {
 #[utoipa::path(
     post,
     path = "/login",
+    operation_id = "login",
     tag = "auth",
     request_body = LoginRequest,
     responses(
@@ -193,6 +195,7 @@ pub async fn login(
 #[utoipa::path(
     post,
     path = "/logout",
+    operation_id = "logout",
     tag = "auth",
     security(("bearer" = [])),
     responses(
@@ -220,6 +223,7 @@ pub struct ChangePasswordRequest {
 #[utoipa::path(
     post,
     path = "/password",
+    operation_id = "change_password",
     tag = "auth",
     security(("bearer" = [])),
     request_body = ChangePasswordRequest,
@@ -229,7 +233,7 @@ pub struct ChangePasswordRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "Wrong current password, or an API token was used. Only a session token can change the password",
+        (status = FORBIDDEN, description = "Wrong current password (`wrong_current_password`), or an API token was used (`session_required`). Only a session token can change the password",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing or unknown fields, or a new password that is too short or too long",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -247,7 +251,7 @@ pub async fn change_password(
         .map_err(|report| AppError::Validation(report.to_string()))?;
 
     if req.current_password.chars().count() > MAX_PASSWORD_CHARS {
-        return Err(wrong_current_password());
+        return Err(AppError::WrongCurrentPassword);
     }
 
     let user = users::repo::find_by_id(&state.pool, auth.user_id)
@@ -259,7 +263,7 @@ pub async fn change_password(
         .verify(req.current_password, Some(user.password_hash.clone()))
         .await?
     {
-        return Err(wrong_current_password());
+        return Err(AppError::WrongCurrentPassword);
     }
 
     let new_hash = state.hasher.hash(req.new_password).await?;
@@ -274,14 +278,10 @@ pub async fn change_password(
     )
     .await?
     {
-        return Err(wrong_current_password());
+        return Err(AppError::WrongCurrentPassword);
     }
 
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn wrong_current_password() -> AppError {
-    AppError::Forbidden("current password is incorrect".to_owned())
 }
 
 #[derive(Deserialize, Validate, ToSchema)]
@@ -298,6 +298,7 @@ pub struct ChangeEmailRequest {
 #[utoipa::path(
     post,
     path = "/email",
+    operation_id = "change_email",
     tag = "auth",
     security(("bearer" = [])),
     request_body = ChangeEmailRequest,
@@ -307,9 +308,9 @@ pub struct ChangeEmailRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "Wrong current password, or an API token was used. Only a session token can change the email",
+        (status = FORBIDDEN, description = "Wrong current password (`wrong_current_password`), or an API token was used (`session_required`). Only a session token can change the email",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "Email already registered by another user",
+        (status = CONFLICT, description = "Email already registered by another user (`email_taken`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -328,7 +329,7 @@ pub async fn change_email(
         .map_err(|report| AppError::Validation(report.to_string()))?;
 
     if req.current_password.chars().count() > MAX_PASSWORD_CHARS {
-        return Err(wrong_current_password());
+        return Err(AppError::WrongCurrentPassword);
     }
 
     let user = users::repo::find_by_id(&state.pool, auth.user_id)
@@ -340,7 +341,7 @@ pub async fn change_email(
         .verify(req.current_password, Some(user.password_hash.clone()))
         .await?
     {
-        return Err(wrong_current_password());
+        return Err(AppError::WrongCurrentPassword);
     }
 
     let user = repo::change_email(
@@ -352,7 +353,7 @@ pub async fn change_email(
     .await
     .map_err(email_conflict)?
     // A concurrent change replaced the hash that was just verified.
-    .ok_or_else(wrong_current_password)?;
+    .ok_or(AppError::WrongCurrentPassword)?;
 
     Ok(Json(user.into()))
 }
@@ -406,6 +407,7 @@ pub struct NewApiTokenResponse {
 #[utoipa::path(
     post,
     path = "/tokens",
+    operation_id = "create_api_token",
     tag = "auth",
     security(("bearer" = [])),
     request_body = CreateApiTokenRequest,
@@ -415,7 +417,7 @@ pub struct NewApiTokenResponse {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "An API token was used. Only a session token can create tokens",
+        (status = FORBIDDEN, description = "An API token was used (`session_required`). Only a session token can create tokens",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -457,6 +459,7 @@ pub async fn create_token(
 #[utoipa::path(
     get,
     path = "/tokens",
+    operation_id = "list_api_tokens",
     tag = "auth",
     security(("bearer" = [])),
     params(PageParams),
@@ -466,7 +469,7 @@ pub async fn create_token(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "An API token was used. Only a session token can list tokens",
+        (status = FORBIDDEN, description = "An API token was used (`session_required`). Only a session token can list tokens",
             body = ProblemDetails, content_type = "application/problem+json"),
     ),
 )]
@@ -487,6 +490,7 @@ pub async fn list_tokens(
 #[utoipa::path(
     delete,
     path = "/tokens/{id}",
+    operation_id = "revoke_api_token",
     tag = "auth",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "API token id")),
@@ -496,7 +500,7 @@ pub async fn list_tokens(
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = FORBIDDEN, description = "An API token was used. Only a session token can revoke tokens",
+        (status = FORBIDDEN, description = "An API token was used (`session_required`). Only a session token can revoke tokens",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = NOT_FOUND, description = "No active API token with this id for this user",
             body = ProblemDetails, content_type = "application/problem+json"),

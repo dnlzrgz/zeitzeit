@@ -53,9 +53,7 @@ impl FromRequestParts<AppState> for SessionUser {
                 user_id: auth.user_id,
                 token_id: auth.token_id,
             }),
-            TokenKind::Api => Err(AppError::Forbidden(
-                "this action needs a session token".to_owned(),
-            )),
+            TokenKind::Api => Err(AppError::SessionRequired),
         }
     }
 }
@@ -73,7 +71,7 @@ impl FromRequestParts<AppState> for RegistrationOpen {
         if state.config.registration_open {
             Ok(RegistrationOpen)
         } else {
-            Err(AppError::Forbidden("registration is closed".to_owned()))
+            Err(AppError::RegistrationClosed)
         }
     }
 }

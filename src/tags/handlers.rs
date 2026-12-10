@@ -20,7 +20,7 @@ use crate::{
 const NAME_UNIQUE: &str = "tags_user_name_uq";
 
 fn name_conflict(err: sqlx::Error) -> AppError {
-    AppError::conflict_on(err, NAME_UNIQUE, "a tag with this name already exists")
+    AppError::conflict_on(err, NAME_UNIQUE, AppError::TagNameTaken)
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -33,6 +33,7 @@ pub struct CreateTagRequest {
 #[utoipa::path(
     post,
     path = "/",
+    operation_id = "create_tag",
     tag = "tags",
     security(("bearer" = [])),
     request_body = CreateTagRequest,
@@ -43,7 +44,7 @@ pub struct CreateTagRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "A tag with this name already exists (case-insensitive)",
+        (status = CONFLICT, description = "A tag with this name already exists, case-insensitive (`tag_name_taken`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -76,6 +77,7 @@ pub async fn create(
 #[utoipa::path(
     get,
     path = "/{id}",
+    operation_id = "get_tag",
     tag = "tags",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Tag id")),
@@ -104,6 +106,7 @@ pub async fn get(
 #[utoipa::path(
     get,
     path = "/",
+    operation_id = "list_tags",
     tag = "tags",
     security(("bearer" = [])),
     params(PageParams),
@@ -147,6 +150,7 @@ pub struct UpdateTagRequest {
 #[utoipa::path(
     patch,
     path = "/{id}",
+    operation_id = "update_tag",
     tag = "tags",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Tag id")),
@@ -159,7 +163,7 @@ pub struct UpdateTagRequest {
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = NOT_FOUND, description = "No such tag for this user",
             body = ProblemDetails, content_type = "application/problem+json"),
-        (status = CONFLICT, description = "A tag with this name already exists (case-insensitive)",
+        (status = CONFLICT, description = "A tag with this name already exists, case-insensitive (`tag_name_taken`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Unknown, null or invalid fields",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -187,6 +191,7 @@ pub async fn update(
 #[utoipa::path(
     delete,
     path = "/{id}",
+    operation_id = "delete_tag",
     tag = "tags",
     security(("bearer" = [])),
     params(("id" = Uuid, Path, description = "Tag id")),

@@ -83,10 +83,12 @@ async fn duplicate_tag_names_conflict_on_create_and_rename_ignoring_case(pool: P
     let res = post_tag(&app, &token, "billable").await;
     let body = assert_problem(res, StatusCode::CONFLICT, "create").await;
     assert_eq!(body["detail"], "a tag with this name already exists");
+    assert_eq!(body["code"], "tag_name_taken");
 
     let res = patch_tag(&app, &token, &other, &json!({ "name": "BILLABLE" })).await;
     let body = assert_problem(res, StatusCode::CONFLICT, "rename").await;
     assert_eq!(body["detail"], "a tag with this name already exists");
+    assert_eq!(body["code"], "tag_name_taken");
 
     assert_eq!(count_tags(&pool).await, 2);
     assert_eq!(get_tag(&app, &token, &other).await, before);

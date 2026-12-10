@@ -119,6 +119,7 @@ async fn wrong_current_password_is_forbidden_even_for_a_taken_email(pool: PgPool
         .await;
         let body = assert_problem(res, StatusCode::FORBIDDEN, case).await;
         assert_eq!(body["detail"], "current password is incorrect", "{case}");
+        assert_eq!(body["code"], "wrong_current_password", "{case}");
     }
 
     assert_eq!(stored_email(&pool).await, "ada@example.com");
@@ -139,6 +140,7 @@ async fn another_users_email_is_a_conflict_even_with_different_case(pool: PgPool
     .await;
     let body = assert_problem(res, StatusCode::CONFLICT, "taken email").await;
     assert_eq!(body["detail"], "email is already registered");
+    assert_eq!(body["code"], "email_taken");
 
     assert_eq!(stored_email(&pool).await, "ada@example.com");
 }
@@ -234,5 +236,6 @@ async fn an_email_change_that_verified_the_old_password_fails_after_a_password_c
     let res = request.await.unwrap();
     let body = assert_problem(res, StatusCode::FORBIDDEN, "racing email change").await;
     assert_eq!(body["detail"], "current password is incorrect");
+    assert_eq!(body["code"], "wrong_current_password");
     assert_eq!(stored_email(&pool).await, "ada@example.com");
 }
