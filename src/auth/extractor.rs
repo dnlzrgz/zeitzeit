@@ -60,6 +60,24 @@ impl FromRequestParts<AppState> for SessionUser {
     }
 }
 
+/// Rejects the request with a 403 when registration is closed.
+///
+/// Put it before the body extractor, so a closed instance reads no body and
+/// hashes no password.
+pub struct RegistrationOpen;
+
+impl FromRequestParts<AppState> for RegistrationOpen {
+    type Rejection = AppError;
+
+    async fn from_request_parts(_: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if state.config.registration_open {
+            Ok(RegistrationOpen)
+        } else {
+            Err(AppError::Forbidden("registration is closed".to_owned()))
+        }
+    }
+}
+
 fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;

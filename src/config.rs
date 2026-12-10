@@ -132,6 +132,8 @@ struct RawConfig {
     hash_concurrency: usize,
     #[serde(default)]
     log_format: LogFormat,
+    #[serde(default = "default_registration_open")]
+    registration_open: bool,
 }
 
 fn default_bind_addr() -> SocketAddr {
@@ -148,6 +150,10 @@ fn default_request_timeout_secs() -> u64 {
 
 fn default_max_body_bytes() -> usize {
     64 * 1024
+}
+
+fn default_registration_open() -> bool {
+    true
 }
 
 fn default_hash_concurrency() -> usize {
@@ -219,6 +225,8 @@ pub struct Config {
     pub db: DbConfig,
     pub hash_concurrency: usize,
     pub log_format: LogFormat,
+    /// Whether `POST /auth/register` creates users. When `false`, it answers 403.
+    pub registration_open: bool,
 }
 
 impl TryFrom<RawConfig> for Config {
@@ -261,6 +269,7 @@ impl TryFrom<RawConfig> for Config {
             db: DbConfig::try_from(raw.db)?,
             hash_concurrency: raw.hash_concurrency,
             log_format: raw.log_format,
+            registration_open: raw.registration_open,
         })
     }
 }
@@ -336,6 +345,31 @@ mod tests {
     #[test]
     fn unknown_log_format_is_a_config_error() {
         let err = log_format(Some("yaml")).unwrap_err().to_string();
+        assert!(err.starts_with("invalid configuration:"), "{err}");
+    }
+
+    fn registration_open(value: Option<&str>) -> Result<bool> {
+        let mut vars = vec![("DATABASE_URL", "")];
+        if let Some(value) = value {
+            vars.push(("ZZ_REGISTRATION_OPEN", value));
+        }
+        Config::from_vars(vars).map(|config| config.registration_open)
+    }
+
+    #[test]
+    fn registration_is_open_by_default() {
+        assert!(registration_open(None).unwrap());
+    }
+
+    #[test]
+    fn registration_open_is_read_from_zz_registration_open() {
+        assert!(!registration_open(Some("false")).unwrap());
+        assert!(registration_open(Some("true")).unwrap());
+    }
+
+    #[test]
+    fn invalid_registration_open_is_a_config_error() {
+        let err = registration_open(Some("maybe")).unwrap_err().to_string();
         assert!(err.starts_with("invalid configuration:"), "{err}");
     }
 }

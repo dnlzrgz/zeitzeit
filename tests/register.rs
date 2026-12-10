@@ -4,7 +4,9 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
-use common::{PASSWORD, REGISTER, assert_problem, json_body, test_app};
+use common::{
+    PASSWORD, REGISTER, assert_problem, json_body, login, seed_user, test_app, test_app_with,
+};
 
 fn valid_body() -> Value {
     json!({
@@ -78,6 +80,32 @@ async fn duplicate_email_is_a_conflict_even_with_different_case(pool: PgPool) {
     let body = assert_problem(second, StatusCode::CONFLICT, "same email, other case").await;
     assert_eq!(body["detail"], "email is already registered");
     assert_eq!(user_count(&pool).await, 1);
+}
+
+#[sqlx::test]
+async fn closed_registration_is_forbidden_before_reading_the_body(pool: PgPool) {
+    let app = test_app_with(pool.clone(), [("ZZ_REGISTRATION_OPEN", "false")]);
+    seed_user(&pool, "taken@example.com", PASSWORD).await;
+
+    let mut taken_email = valid_body();
+    taken_email["email"] = json!("taken@example.com");
+    let cases = [
+        // A 403 instead of a 422 shows the setting is checked first.
+        ("invalid body", json!({ "unknown": true })),
+        ("valid body", valid_body()),
+        // A 403 instead of a 409 hides that the email is taken.
+        ("taken email", taken_email),
+    ];
+
+    for (case, body) in cases {
+        let res = app.post(REGISTER).json(&body).send().await;
+        let problem = assert_problem(res, StatusCode::FORBIDDEN, case).await;
+        assert_eq!(problem["detail"], "registration is closed", "{case}");
+    }
+
+    assert_eq!(user_count(&pool).await, 1);
+    // Closing registration leaves existing users alone.
+    login(&app, "taken@example.com", PASSWORD).await;
 }
 
 #[sqlx::test]

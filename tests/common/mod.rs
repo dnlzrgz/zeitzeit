@@ -37,7 +37,16 @@ pub const TIME_ENTRIES: &str = "/api/v1/time-entries";
 pub const PASSWORD: &str = "correct horse battery";
 
 pub fn test_app(pool: PgPool) -> TestClient {
-    let config = Config::from_vars([("DATABASE_URL", "")]).expect("test config is valid");
+    test_app_with(pool, [])
+}
+
+/// Like `test_app`, with extra `ZZ_*` variables for the config.
+pub fn test_app_with<'a>(
+    pool: PgPool,
+    vars: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> TestClient {
+    let vars = [("DATABASE_URL", "")].into_iter().chain(vars);
+    let config = Config::from_vars(vars).expect("test config is valid");
 
     TestClient {
         app: build_router(AppState {

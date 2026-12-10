@@ -17,6 +17,12 @@ async fn main() -> Result<()> {
     dotenvy::dotenv().ok();
     let config = Arc::new(Config::from_env()?);
     init_tracing(config.log_format);
+    // A misspelled variable is ignored and leaves registration open, so log
+    // the value in effect.
+    tracing::info!(
+        registration_open = config.registration_open,
+        "config loaded"
+    );
 
     let listener = TcpListener::bind(&config.bind_addr).await?;
     let pool = db::connect(&config).await?;

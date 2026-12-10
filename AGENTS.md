@@ -29,7 +29,7 @@ src/
   extract.rs     AppJson, AppPath, AppQuery and the `present` PATCH deserializer
   pagination.rs  Cursor pagination shared by every list
   name.rs        Name<MAX>, the newtype for single-line names
-  auth/          Register, login, logout, password and email change, API tokens, AuthUser and SessionUser extractors, Argon2, token cleanup, rate limits
+  auth/          Register, login, logout, password and email change, API tokens, AuthUser, SessionUser and RegistrationOpen extractors, Argon2, token cleanup, rate limits
   users/         User row and DTOs, GET and PATCH /users/me, WeekStart
   projects/      Project CRUD, the template for other CRUD modules
   tags/          Tag CRUD
@@ -91,6 +91,7 @@ New settings go through `RawConfig` into `Config` in `config.rs`, get validation
 - Register and email change return 409 for a taken email, which reveals that the address is registered. We accept this. The email change checks the current password first, so only someone who knows it gets the 409.
 - API tokens are created only from a session and always expire, after 1 to 365 days. The `auth_tokens_api_expiry` CHECK is the last line of defence.
 - `SessionUser` rejects API tokens with a 403 before the body is read, and `session_only_routes` in `tests/auth.rs` lists its routes. We rejected a `require_session()` call in each handler, which can be forgotten or run after the body is parsed. We also rejected a session-only `AuthUser`, which would have changed every data handler.
+- `ZZ_REGISTRATION_OPEN=false` closes registration. The `RegistrationOpen` extractor answers 403 before the body is read, so a closed instance hashes no password and reveals no taken email. The route stays mounted and in the spec. We rejected a check at the top of the handler, which runs after the body is parsed. We rejected unmounting the route, because its 404 looks like a wrong URL. We also rejected opening registration while no user exists, because whoever reaches a fresh deploy first gets the account. The operator registers with registration open, then closes it.
 - `/auth/password` and `/auth/email` share one rate limiter, so a stolen session gets one budget per IP for guessing the current password.
 - Login, API token creation, password change and email change race on the user row. Keep the statement order, the `FOR SHARE` locks and the `password_hash` guards in `auth/repo.rs`, whose comments explain them.
 - An email change takes effect right away and keeps the other tokens, because email is not a recovery channel yet. Revisit both once emails can be sent.

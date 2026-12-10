@@ -20,7 +20,7 @@ use crate::{
     users::{self, DisplayName, UserResponse, normalize_email},
 };
 
-use super::extractor::{AuthUser, SessionUser};
+use super::extractor::{AuthUser, RegistrationOpen, SessionUser};
 
 const MAX_PASSWORD_CHARS: usize = 128;
 
@@ -75,6 +75,8 @@ impl RegisterRequest {
         (status = CREATED, description = "User created", body = UserResponse),
         (status = BAD_REQUEST, description = "Malformed JSON",
             body = ProblemDetails, content_type = "application/problem+json"),
+        (status = FORBIDDEN, description = "Registration is closed on this instance",
+            body = ProblemDetails, content_type = "application/problem+json"),
         (status = CONFLICT, description = "Email already registered",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNPROCESSABLE_ENTITY, description = "Missing, unknown or invalid fields",
@@ -85,6 +87,7 @@ impl RegisterRequest {
     ),
 )]
 pub async fn register(
+    _: RegistrationOpen,
     State(state): State<AppState>,
     AppJson(mut req): AppJson<RegisterRequest>,
 ) -> Result<(StatusCode, Json<UserResponse>), AppError> {
