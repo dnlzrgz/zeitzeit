@@ -116,6 +116,7 @@ New settings go through `RawConfig` into `Config` in `config.rs`, get validation
 - Don't mix the app clock (`Utc::now()`) and the database clock (`now()`) in one operation. If you must, say why in a comment.
 - The timer uses the database's `now()`. Manual entries carry the client's times.
 - Local days are computed in SQL with `AT TIME ZONE users.timezone`, so 23- and 25-hour days stay whole. An entry belongs to the day it started on. Reports must follow the same rules as the date filters in `time_entries::repo::list`.
+- Timezones are validated against `pg_timezone_names`, the list `AT TIME ZONE` uses, with exact case. That rejects POSIX specs like `UTC+3`, abbreviations like `PST` and wrong case, so only canonical names are stored.
 
 ### Concurrency
 

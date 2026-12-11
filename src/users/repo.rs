@@ -25,6 +25,21 @@ pub async fn insert(pool: &PgPool, new: &NewUser<'_>) -> Result<User, sqlx::Erro
     .await
 }
 
+/// Returns whether `name` is a zone name that `AT TIME ZONE` resolves, with
+/// the exact spelling Postgres lists.
+pub async fn timezone_exists(pool: &PgPool, name: &str) -> Result<bool, sqlx::Error> {
+    // Postgres builds with system tzdata also list `posix/` and `right/`
+    // variants, and the `right/` ones count leap seconds.
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT FROM pg_timezone_names
+             WHERE name = $1 AND name !~ '^(posix|right)/')",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await
+}
+
 pub async fn find_by_email(pool: &PgPool, email: &str) -> Result<Option<User>, sqlx::Error> {
     sqlx::query_as::<_, User>(
         "SELECT id, email, display_name, password_hash, timezone,

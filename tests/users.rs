@@ -90,6 +90,33 @@ async fn update_changes_only_the_given_fields_of_the_current_user(pool: PgPool) 
 }
 
 #[sqlx::test]
+async fn only_timezone_names_listed_by_postgres_are_accepted(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let before = get_me(&app, &token).await;
+
+    for name in [
+        "Mars/Olympus_Mons",
+        "UTC+3",
+        "PST",
+        "europe/madrid",
+        "",
+        "Europe/Ma\u{0}drid",
+    ] {
+        let body = json!({ "display_name": "Changed", "timezone": name });
+        let res = patch_me(&app, &token, &body).await;
+        assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, name).await;
+        assert_eq!(get_me(&app, &token).await, before, "{name}");
+    }
+
+    for name in ["Etc/GMT+3", "Europe/Madrid", "UTC"] {
+        let res = patch_me(&app, &token, &json!({ "timezone": name })).await;
+        assert_eq!(res.status(), StatusCode::OK, "{name}");
+        assert_eq!(json_body(res).await["timezone"], name);
+    }
+}
+
+#[sqlx::test]
 async fn invalid_updates_are_rejected_and_change_nothing(pool: PgPool) {
     let app = test_app(pool.clone());
     let token = token_for(&app, &pool, "ada@example.com").await;
@@ -102,10 +129,6 @@ async fn invalid_updates_are_rejected_and_change_nothing(pool: PgPool) {
         ("blank display_name", json!({ "display_name": "   " })),
         ("week_start below 0", json!({ "week_start": -1 })),
         ("week_start above 6", json!({ "week_start": 7 })),
-        (
-            "unknown timezone",
-            json!({ "display_name": "Changed", "timezone": "Mars/Olympus_Mons" }),
-        ),
         (
             "email is not updatable",
             json!({ "email": "eve@example.com" }),

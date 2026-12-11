@@ -1,7 +1,4 @@
-use std::str::FromStr;
-
 use axum::{Json, extract::State};
-use chrono_tz::Tz;
 use serde::Deserialize;
 use utoipa::ToSchema;
 
@@ -10,7 +7,7 @@ use crate::{
     error::{AppError, ProblemDetails},
     extract::{AppJson, present},
     state::AppState,
-    users::{DisplayName, UserResponse, WeekStart, repo},
+    users::{DisplayName, UserResponse, WeekStart, repo, validate_timezone},
 };
 
 #[utoipa::path(
@@ -41,6 +38,7 @@ pub struct UpdateUserRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, min_length = 1, max_length = 254, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "Ada")]
     display_name: Option<DisplayName>,
+    /// IANA timezone name with exact case, like `Europe/Madrid`.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, example = "Europe/Madrid")]
     timezone: Option<String>,
@@ -72,8 +70,7 @@ pub async fn update_me(
     AppJson(req): AppJson<UpdateUserRequest>,
 ) -> Result<Json<UserResponse>, AppError> {
     if let Some(tz) = &req.timezone {
-        Tz::from_str(tz)
-            .map_err(|_| AppError::Validation("timezone: unknown IANA timezone".to_owned()))?;
+        validate_timezone(&state.pool, tz).await?;
     }
 
     let user = repo::update(

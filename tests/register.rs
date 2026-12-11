@@ -57,15 +57,35 @@ async fn register_normalizes_input_and_stores_an_argon2id_hash(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn register_accepts_custom_timezone(pool: PgPool) {
-    let app = test_app(pool);
-    let mut body = valid_body();
-    body["timezone"] = json!("Europe/Madrid");
+async fn only_timezone_names_listed_by_postgres_are_accepted(pool: PgPool) {
+    let app = test_app(pool.clone());
 
-    let res = app.post(REGISTER).json(&body).send().await;
+    for name in [
+        "Mars/Olympus_Mons",
+        "UTC+3",
+        "PST",
+        "europe/madrid",
+        "",
+        "Europe/Ma\u{0}drid",
+    ] {
+        let mut body = valid_body();
+        body["timezone"] = json!(name);
+        let res = app.post(REGISTER).json(&body).send().await;
+        assert_problem(res, StatusCode::UNPROCESSABLE_ENTITY, name).await;
+    }
+    assert_eq!(user_count(&pool).await, 0);
 
-    assert_eq!(res.status(), StatusCode::CREATED);
-    assert_eq!(json_body(res).await["timezone"], "Europe/Madrid");
+    for (i, name) in ["Etc/GMT+3", "Europe/Madrid", "UTC"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut body = valid_body();
+        body["email"] = json!(format!("user{i}@example.com"));
+        body["timezone"] = json!(name);
+        let res = app.post(REGISTER).json(&body).send().await;
+        assert_eq!(res.status(), StatusCode::CREATED, "{name}");
+        assert_eq!(json_body(res).await["timezone"], name);
+    }
 }
 
 #[sqlx::test]
@@ -150,10 +170,6 @@ async fn invalid_payloads_are_rejected_and_nothing_is_stored(pool: PgPool) {
         (
             "password too long",
             json!({ "email": "a@example.com", "display_name": "Ada", "password": "p".repeat(129) }),
-        ),
-        (
-            "unknown timezone",
-            json!({ "email": "a@example.com", "display_name": "Ada", "password": PASSWORD, "timezone": "Mars/Olympus_Mons" }),
         ),
         (
             "missing email",

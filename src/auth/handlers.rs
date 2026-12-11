@@ -1,8 +1,5 @@
-use std::str::FromStr;
-
 use axum::{Json, extract::State, http::StatusCode};
 use chrono::{DateTime, Utc};
-use chrono_tz::Tz;
 use garde::Validate;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -40,21 +37,16 @@ pub struct RegisterRequest {
     #[garde(length(chars, min = 10, max = 128))]
     #[schema(format = Password, min_length = 10, max_length = 128)]
     password: String,
-    /// IANA timezone name, like `Europe/Madrid`. Date filters use it.
+    /// IANA timezone name with exact case, like `Europe/Madrid`. Date filters
+    /// use it.
     #[serde(default = "default_timezone")]
-    #[garde(custom(valid_timezone))]
+    #[garde(skip)]
     #[schema(default = "UTC", example = "Europe/Madrid")]
     timezone: String,
 }
 
 fn default_timezone() -> String {
     "UTC".to_owned()
-}
-
-fn valid_timezone(value: &str, _: &()) -> garde::Result {
-    Tz::from_str(value)
-        .map(|_| ())
-        .map_err(|_| garde::Error::new("unknown IANA timezone"))
 }
 
 impl RegisterRequest {
@@ -92,6 +84,8 @@ pub async fn register(
     req.normalize();
     req.validate()
         .map_err(|report| AppError::Validation(report.to_string()))?;
+
+    users::validate_timezone(&state.pool, &req.timezone).await?;
 
     let password_hash = state.hasher.hash(req.password).await?;
 

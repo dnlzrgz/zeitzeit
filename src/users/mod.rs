@@ -4,11 +4,12 @@ pub mod week_start;
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
+use sqlx::PgPool;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 use uuid::Uuid;
 
-use crate::{name::Name, state::AppState};
+use crate::{error::AppError, name::Name, state::AppState};
 
 pub use week_start::WeekStart;
 
@@ -51,6 +52,17 @@ impl From<User> for UserResponse {
             week_start: u.week_start,
             created_at: u.created_at,
         }
+    }
+}
+
+/// Rejects a timezone name that Postgres does not list in `pg_timezone_names`.
+pub async fn validate_timezone(pool: &PgPool, name: &str) -> Result<(), AppError> {
+    if repo::timezone_exists(pool, name).await? {
+        Ok(())
+    } else {
+        Err(AppError::Validation(
+            "timezone: unknown IANA timezone".to_owned(),
+        ))
     }
 }
 
