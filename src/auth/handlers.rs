@@ -9,10 +9,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::{
-    auth::{
-        ApiToken, TokenName, repo,
-        tokens::{self, TokenKind},
-    },
+    auth::{ApiToken, TokenName, repo, tokens},
     error::{AppError, ProblemDetails},
     extract::{AppJson, AppPath, AppQuery},
     pagination::{Page, PageParams},
@@ -165,26 +162,18 @@ pub async fn login(
     // Unknown email and wrong password get the same response.
     let user = user.filter(|_| password_ok).ok_or(AppError::Unauthorized)?;
 
-    let expires_at = Utc::now()
-        .checked_add_signed(state.config.session_ttl)
-        .ok_or_else(|| anyhow::anyhow!("session expiry out of range"))?;
-
     let token = tokens::generate()?;
-    let stored = repo::insert_token(
+    let expires_at = repo::insert_session(
         &state.pool,
         user.id,
         &user.password_hash,
-        TokenKind::Session,
-        "session",
         &token.hash[..],
-        Some(expires_at),
+        state.config.session_ttl,
     )
     .await?;
 
     // The password changed while it was being verified.
-    if !stored {
-        return Err(AppError::Unauthorized);
-    }
+    let expires_at = expires_at.ok_or(AppError::Unauthorized)?;
 
     Ok(Json(LoginResponse {
         token: token.plaintext,

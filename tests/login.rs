@@ -1,6 +1,7 @@
 mod common;
 
 use axum::http::StatusCode;
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -31,6 +32,24 @@ async fn login_returns_token_and_stores_only_its_hash(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(stored, [tokens::token_hash(token).to_vec()]);
+}
+
+#[sqlx::test]
+async fn session_expires_one_ttl_after_it_was_created_on_the_database_clock(pool: PgPool) {
+    let app = test_app(pool.clone());
+    seed_user(&pool, "ada@example.com", PASSWORD).await;
+    let body = json!({ "email": "ada@example.com", "password": PASSWORD });
+    let res = app.post(LOGIN).json(&body).send().await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = json_body(res).await;
+
+    let (created_at, expires_at): (DateTime<Utc>, DateTime<Utc>) =
+        sqlx::query_as("SELECT created_at, expires_at FROM auth_tokens")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(expires_at - created_at, TimeDelta::hours(720));
+    assert_eq!(body["expires_at"], json!(expires_at));
 }
 
 #[sqlx::test]

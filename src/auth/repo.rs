@@ -1,41 +1,37 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use super::{ApiToken, extractor::AuthUser, tokens::TokenKind};
+use super::{ApiToken, extractor::AuthUser};
 use crate::users::User;
 
-/// Stores a token only if the user's password hash is still `verified_hash`.
-/// Returns false when it changed, so nothing was stored.
-pub async fn insert_token(
+/// Stores a session that expires `ttl` after the database's `now()`, only if
+/// the user's password hash is still `verified_hash`. Returns the expiry, or
+/// None when the hash changed and nothing was stored.
+pub async fn insert_session(
     pool: &PgPool,
     user_id: Uuid,
     verified_hash: &str,
-    kind: TokenKind,
-    name: &str,
     token_hash: &[u8],
-    expires_at: Option<DateTime<Utc>>,
-) -> Result<bool, sqlx::Error> {
+    ttl: TimeDelta,
+) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
     // FOR SHARE conflicts with the UPDATE in `change_password`. The plain
     // foreign key lock does not, so without it a login could slip in between
     // the update and the revocation.
-    let result = sqlx::query(
+    sqlx::query_scalar(
         "INSERT INTO auth_tokens (user_id, kind, name, token_hash, expires_at)
-         SELECT id, $3, $4, $5, $6
+         SELECT id, 'session', 'session', $3, now() + $4::interval
            FROM users
           WHERE id = $1 AND password_hash = $2
-            FOR SHARE",
+            FOR SHARE
+         RETURNING expires_at",
     )
     .bind(user_id)
     .bind(verified_hash)
-    .bind(kind.as_str())
-    .bind(name)
     .bind(token_hash)
-    .bind(expires_at)
-    .execute(pool)
-    .await?;
-
-    Ok(result.rows_affected() == 1)
+    .bind(ttl)
+    .fetch_optional(pool)
+    .await
 }
 
 /// Sets a new password hash and revokes every other token of the user. Returns
