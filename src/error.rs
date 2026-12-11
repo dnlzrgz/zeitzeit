@@ -1,6 +1,6 @@
 use axum::{
     Json,
-    extract::rejection::{JsonRejection, PathRejection, QueryRejection},
+    extract::rejection::{JsonRejection, PathRejection},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -55,8 +55,6 @@ pub enum AppError {
     Json(#[from] JsonRejection),
     #[error(transparent)]
     Path(#[from] PathRejection),
-    #[error(transparent)]
-    Query(#[from] QueryRejection),
     #[error(transparent)]
     Database(#[from] sqlx::Error),
     #[error(transparent)]
@@ -217,10 +215,6 @@ impl AppError {
                 };
 
                 (status, ErrorCode::for_status(status), detail)
-            }
-            AppError::Query(rejection) => {
-                let status = rejection.status();
-                (status, ErrorCode::for_status(status), rejection.body_text())
             }
             AppError::Database(err) => {
                 let (status, detail) = db_status_and_detail(err);

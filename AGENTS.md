@@ -66,6 +66,7 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 - Middleware layers are set in `router.rs`, and per-route rate limits in `auth/mod.rs`. Authenticated handlers take the `AuthUser` extractor, and handlers that change credentials or tokens take `SessionUser`.
 - Handlers return errors through `AppError`, which renders `application/problem+json` and hides 5xx details. They never return bare statuses or plain text. `error.rs` maps database errors.
 - Problems in the path or query string, including cursors and `from` after `to`, are 400.
+- `AppQuery` names the parameter and never forwards library text. Its own detail is `invalid value for query parameter` followed by the name.
 - A well-formed JSON body with a bad field is 422 `validation_failed`. Malformed JSON is 400.
 - A bad cursor is `invalid_cursor`, and a client restarts paging on it. Every cursor key type implements `CursorKey`, so each list checks its cursor in `pagination.rs`.
 - `limit` is clamped to 1 to 100. A value that isn't a `u32` is a 400.

@@ -1,6 +1,7 @@
 use axum::{
     Json,
-    extract::{FromRequest, FromRequestParts, Path, Query, Request},
+    extract::{FromRequest, FromRequestParts, Path, Request},
+    http::request::Parts,
 };
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::value::RawValue;
@@ -69,6 +70,52 @@ where
 #[from_request(via(Path), rejection(AppError))]
 pub struct AppPath<T>(pub T);
 
-#[derive(FromRequestParts)]
-#[from_request(via(Query), rejection(AppError))]
+/// Reads the query string like `axum::extract::Query`. A bad value is a 400
+/// that names the parameter and leaves out the text of the library error.
 pub struct AppQuery<T>(pub T);
+
+impl<S, T> FromRequestParts<S> for AppQuery<T>
+where
+    S: Send + Sync,
+    T: DeserializeOwned,
+{
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let query = parts.uri.query().unwrap_or_default();
+        let deserializer =
+            serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
+
+        serde_path_to_error::deserialize(deserializer)
+            .map(AppQuery)
+            .map_err(|err| AppError::BadRequest(query_error_detail(err.path())))
+    }
+}
+
+fn query_error_detail(path: &serde_path_to_error::Path) -> String {
+    let path = path.to_string();
+    if path == "." {
+        "invalid query string".to_owned()
+    } else {
+        format!("invalid value for query parameter `{path}`")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detail<T: DeserializeOwned>(query: &str) -> String {
+        let deserializer =
+            serde_urlencoded::Deserializer::new(form_urlencoded::parse(query.as_bytes()));
+        let err = serde_path_to_error::deserialize::<_, T>(deserializer)
+            .err()
+            .expect("the query is invalid");
+        query_error_detail(err.path())
+    }
+
+    #[test]
+    fn an_error_at_the_root_names_no_parameter() {
+        assert_eq!(detail::<u32>("limit=abc"), "invalid query string");
+    }
+}
