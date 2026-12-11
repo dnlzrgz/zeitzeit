@@ -646,6 +646,55 @@ async fn date_filters_use_local_days_across_dst_and_midnight(pool: PgPool) {
     );
 }
 
+/// Entries with the same start time are ordered by id, and a page can end
+/// inside such a group without skipping or repeating a row.
+#[sqlx::test]
+async fn pages_split_a_group_of_equal_start_times_by_id(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // Inserted in ascending id order, which is the opposite of the list order.
+    for (id, description, started_at) in [
+        (1, "newer", "2026-01-05T12:00:00Z"),
+        (2, "tie 2", "2026-01-05T09:00:00Z"),
+        (3, "tie 3", "2026-01-05T09:00:00Z"),
+        (4, "tie 4", "2026-01-05T09:00:00Z"),
+        (5, "older 5", "2026-01-05T08:00:00Z"),
+        (6, "older 6", "2026-01-05T07:00:00Z"),
+    ] {
+        sqlx::query(
+            "INSERT INTO time_entries (id, user_id, description, started_at, stopped_at)
+             VALUES ($1, $2, $3, $4::timestamptz, $4::timestamptz + interval '1 minute')",
+        )
+        .bind(Uuid::from_u128(id))
+        .bind(user_id)
+        .bind(description)
+        .bind(started_at)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    // The pages end after "tie 4" and after "tie 2", on both sides of a tie.
+    let mut listed = Vec::new();
+    let mut query = "limit=2".to_owned();
+    for _ in 0..4 {
+        let (page, cursor) = list(&app, &token, &query).await;
+        listed.extend(page);
+        let Some(cursor) = cursor else { break };
+        query = format!("limit=2&cursor={cursor}");
+    }
+
+    assert_eq!(
+        listed,
+        ["newer", "tie 4", "tie 3", "tie 2", "older 5", "older 6"]
+    );
+}
+
 #[sqlx::test]
 async fn list_rejects_empty_filter_values(pool: PgPool) {
     let app = test_app(pool.clone());
