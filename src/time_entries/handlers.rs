@@ -12,7 +12,7 @@ use crate::{
     auth::extractor::AuthUser,
     error::{AppError, ProblemDetails},
     extract::{AppJson, AppPath, AppQuery, present},
-    pagination::{Page, PageParams},
+    pagination::{CursorKey, Page, PageParams},
     state::AppState,
     time_entries::{self, Description, TimeEntry, TimeEntryResponse, repo},
 };
@@ -30,6 +30,12 @@ const MAX_YEAR: i32 = 9999;
 
 fn in_range(timestamp: DateTime<Utc>) -> bool {
     (MIN_YEAR..=MAX_YEAR).contains(&timestamp.year())
+}
+
+impl CursorKey for (DateTime<Utc>, Uuid) {
+    fn is_valid(&self) -> bool {
+        in_range(self.0)
+    }
 }
 
 /// Returns a 422 for the first given timestamp outside the range.
@@ -320,7 +326,7 @@ pub struct ListTimeEntriesQuery {
     params(ListTimeEntriesQuery, PageParams),
     responses(
         (status = OK, description = "Time entries, newest start first", body = Page<TimeEntryResponse>),
-        (status = BAD_REQUEST, description = "Invalid query parameter or cursor, or from after to",
+        (status = BAD_REQUEST, description = "Invalid query parameter, invalid cursor (`invalid_cursor`), or from after to",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -347,9 +353,6 @@ pub async fn list(
 
     let limit = page.limit();
     let after = page.after::<(DateTime<Utc>, Uuid)>()?;
-    if after.is_some_and(|(started_at, _)| !in_range(started_at)) {
-        return Err(AppError::BadRequest("invalid cursor".to_owned()));
-    }
     let filter = repo::Filter {
         from: query.from,
         to: query.to,

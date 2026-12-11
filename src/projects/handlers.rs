@@ -122,7 +122,7 @@ pub struct ListProjectsQuery {
     params(ListProjectsQuery, PageParams),
     responses(
         (status = OK, description = "Projects ordered by name (case-insensitive)", body = Page<ProjectResponse>),
-        (status = BAD_REQUEST, description = "Invalid query parameter or cursor",
+        (status = BAD_REQUEST, description = "Invalid query parameter or invalid cursor (`invalid_cursor`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),

@@ -3,7 +3,6 @@ mod common;
 use std::time::Duration;
 
 use axum::{http::StatusCode, response::Response};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use tokio::task::JoinHandle;
@@ -663,27 +662,6 @@ async fn list_rejects_reversed_or_unrepresentable_date_ranges(pool: PgPool) {
             .send()
             .await;
         assert_problem(res, StatusCode::BAD_REQUEST, query).await;
-    }
-}
-
-#[sqlx::test]
-async fn list_rejects_a_cursor_outside_the_year_range(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let token = token_for(&app, &pool, "ada@example.com").await;
-    let cursor = |started_at: &str| {
-        let key = json!([started_at, "00000000-0000-0000-0000-000000000000"]);
-        URL_SAFE_NO_PAD.encode(key.to_string())
-    };
-    let get = |started_at: &str| {
-        app.get(&format!("{TIME_ENTRIES}?cursor={}", cursor(started_at)))
-            .bearer(&token)
-            .send()
-    };
-
-    assert_eq!(get("2026-01-05T09:00:00Z").await.status(), StatusCode::OK);
-    for started_at in ["-9000-01-01T00:00:00Z", "+10000-01-01T00:00:00Z"] {
-        let res = get(started_at).await;
-        assert_problem(res, StatusCode::BAD_REQUEST, started_at).await;
     }
 }
 

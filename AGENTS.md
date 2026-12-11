@@ -65,6 +65,9 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 
 - Middleware layers are set in `router.rs`, and per-route rate limits in `auth/mod.rs`. Authenticated handlers take the `AuthUser` extractor, and handlers that change credentials or tokens take `SessionUser`.
 - Handlers return errors through `AppError`, which renders `application/problem+json` and hides 5xx details. They never return bare statuses or plain text. `error.rs` maps database errors.
+- Problems in the path or query string, including cursors and `from` after `to`, are 400.
+- A well-formed JSON body with a bad field is 422 `validation_failed`. Malformed JSON is 400.
+- A bad cursor is `invalid_cursor`, and a client restarts paging on it. Every cursor key type implements `CursorKey`, so each list checks its cursor in `pagination.rs`.
 - Some responses are not problem+json on purpose. `/healthz` and `/readyz` return plain text, the request timeout returns 408 with an empty body, and a caught panic returns 500 with the text "Service panicked".
 - Every problem+json body has a `code` from `ErrorCode`. Clients match on `code` and never on `detail`, so a code is never renamed or given a new meaning, but a detail can be reworded.
 - New codes can be added at any time without a new API version. A client treats a code it doesn't know like the generic error for the HTTP status, so a Rust client needs a fallback variant marked `#[serde(other)]` in its code enum. Without it, any new code would break deserialization in older clients.

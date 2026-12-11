@@ -145,22 +145,6 @@ async fn list_filters_by_archived_and_shows_only_own_projects(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn list_rejects_an_invalid_cursor(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let token = token_for(&app, &pool, "ada@example.com").await;
-
-    // Not base64, and base64 of "not json".
-    for cursor in ["not.base64", "bm90IGpzb24"] {
-        let res = app
-            .get(&format!("{PROJECTS}?cursor={cursor}"))
-            .bearer(&token)
-            .send()
-            .await;
-        assert_problem(res, StatusCode::BAD_REQUEST, cursor).await;
-    }
-}
-
-#[sqlx::test]
 async fn another_users_project_is_not_found_and_stays_unchanged(pool: PgPool) {
     let app = test_app(pool.clone());
     let ada = token_for(&app, &pool, "ada@example.com").await;

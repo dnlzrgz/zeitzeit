@@ -448,7 +448,7 @@ pub async fn create_token(
     params(PageParams),
     responses(
         (status = OK, description = "Active API tokens, newest first. Session tokens are not listed", body = Page<ApiTokenResponse>),
-        (status = BAD_REQUEST, description = "Invalid query parameter or cursor",
+        (status = BAD_REQUEST, description = "Invalid query parameter or invalid cursor (`invalid_cursor`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),

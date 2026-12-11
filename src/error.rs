@@ -23,6 +23,8 @@ pub enum AppError {
     TagNotFound,
     #[error("{0}")]
     BadRequest(String),
+    #[error("invalid cursor")]
+    InvalidCursor,
     #[error("{0}")]
     Validation(String),
     #[error("email is already registered")]
@@ -71,6 +73,7 @@ pub enum AppError {
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
     BadRequest,
+    InvalidCursor,
     Unauthorized,
     SessionRequired,
     WrongCurrentPassword,
@@ -165,6 +168,7 @@ impl AppError {
             AppError::ProjectNotFound => fixed(StatusCode::NOT_FOUND, ErrorCode::ProjectNotFound),
             AppError::TagNotFound => fixed(StatusCode::NOT_FOUND, ErrorCode::TagNotFound),
             AppError::BadRequest(_) => fixed(StatusCode::BAD_REQUEST, ErrorCode::BadRequest),
+            AppError::InvalidCursor => fixed(StatusCode::BAD_REQUEST, ErrorCode::InvalidCursor),
             AppError::Validation(_) => fixed(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 ErrorCode::ValidationFailed,
