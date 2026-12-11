@@ -90,7 +90,8 @@ pub struct CreateTimeEntryRequest {
     /// One of the user's active projects, or `null` for none.
     #[serde(default)]
     project_id: Option<Uuid>,
-    /// Multi-line and trimmed. `\r\n` and `\r` become `\n`. Defaults to `""`.
+    /// Multi-line. `\r\n` and `\r` become `\n`, then surrounding whitespace is
+    /// removed. The limits apply to the trimmed value. Defaults to `""`.
     #[serde(default)]
     #[schema(value_type = String, max_length = 3000, pattern = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$")]
     description: Description,
@@ -161,7 +162,8 @@ pub struct StartTimerRequest {
     /// One of the user's active projects, or `null` for none.
     #[serde(default)]
     project_id: Option<Uuid>,
-    /// Multi-line and trimmed. `\r\n` and `\r` become `\n`. Defaults to `""`.
+    /// Multi-line. `\r\n` and `\r` become `\n`, then surrounding whitespace is
+    /// removed. The limits apply to the trimmed value. Defaults to `""`.
     #[serde(default)]
     #[schema(value_type = String, max_length = 3000, pattern = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$")]
     description: Description,
@@ -305,15 +307,16 @@ pub async fn get(
 #[into_params(parameter_in = Query)]
 pub struct ListTimeEntriesQuery {
     /// First day (inclusive) in the user's timezone. Entries count on the day
-    /// they started.
+    /// they started. Omit it for no lower bound. An empty value is a 400.
     #[param(value_type = Option<NaiveDate>, example = "2026-03-29")]
     from: Option<NaiveDate>,
-    /// Last day (inclusive) in the user's timezone.
+    /// Last day (inclusive) in the user's timezone. Omit it for no upper bound.
+    /// An empty value is a 400.
     #[param(value_type = Option<NaiveDate>, example = "2026-03-29")]
     to: Option<NaiveDate>,
-    /// Only entries on this project.
+    /// Only entries on this project. Omit it for all. An empty value is a 400.
     project_id: Option<Uuid>,
-    /// Only entries with this tag.
+    /// Only entries with this tag. Omit it for all. An empty value is a 400.
     tag_id: Option<Uuid>,
 }
 
@@ -380,7 +383,8 @@ pub struct UpdateTimeEntryRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = Option<Uuid>)]
     project_id: Option<Option<Uuid>>,
-    /// Multi-line and trimmed. `\r\n` and `\r` become `\n`. `""` clears it.
+    /// Multi-line. `\r\n` and `\r` become `\n`, then surrounding whitespace is
+    /// removed. The limits apply to the trimmed value. `""` clears it.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, max_length = 3000, pattern = r"^[^\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]*$")]
     description: Option<Description>,

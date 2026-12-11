@@ -31,6 +31,7 @@ pub struct RegisterRequest {
     #[garde(email, length(max = 254))]
     #[schema(format = Email, max_length = 254, example = "ada@example.com")]
     email: String,
+    /// Surrounding whitespace is removed first. The limits apply to the trimmed value.
     #[garde(skip)]
     #[schema(value_type = String, min_length = 1, max_length = 254, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "Ada")]
     display_name: DisplayName,
@@ -348,6 +349,7 @@ fn default_expires_in_days() -> i32 {
 #[derive(Deserialize, Validate, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateApiTokenRequest {
+    /// Surrounding whitespace is removed first. The limits apply to the trimmed value.
     #[garde(skip)]
     #[schema(value_type = String, min_length = 1, max_length = 100, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "laptop cli")]
     name: TokenName,
@@ -448,7 +450,7 @@ pub async fn create_token(
     params(PageParams),
     responses(
         (status = OK, description = "Active API tokens, newest first. Session tokens are not listed", body = Page<ApiTokenResponse>),
-        (status = BAD_REQUEST, description = "Invalid query parameter or invalid cursor (`invalid_cursor`)",
+        (status = BAD_REQUEST, description = "Invalid query parameter, or invalid cursor (`invalid_cursor`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),

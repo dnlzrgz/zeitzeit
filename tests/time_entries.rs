@@ -647,6 +647,22 @@ async fn date_filters_use_local_days_across_dst_and_midnight(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn list_rejects_empty_filter_values(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+
+    for query in ["from=", "to=", "from=&to=", "project_id=", "tag_id="] {
+        let res = app
+            .get(&format!("{TIME_ENTRIES}?{query}"))
+            .bearer(&token)
+            .send()
+            .await;
+        let body = assert_problem(res, StatusCode::BAD_REQUEST, query).await;
+        assert_eq!(body["code"], "bad_request", "{query}");
+    }
+}
+
+#[sqlx::test]
 async fn list_rejects_reversed_or_unrepresentable_date_ranges(pool: PgPool) {
     let app = test_app(pool.clone());
     let token = token_for(&app, &pool, "ada@example.com").await;

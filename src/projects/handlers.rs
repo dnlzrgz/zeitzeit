@@ -26,6 +26,7 @@ fn name_conflict(err: sqlx::Error) -> AppError {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateProjectRequest {
+    /// Surrounding whitespace is removed first. The limits apply to the trimmed value.
     #[schema(value_type = String, min_length = 1, max_length = 200, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "ZeitZeit")]
     name: ProjectName,
 }
@@ -109,7 +110,7 @@ pub async fn get(
 #[into_params(parameter_in = Query)]
 pub struct ListProjectsQuery {
     /// `true` lists only archived projects and `false` only active ones. Omit
-    /// it to list all.
+    /// it to list all. An empty value is a 400.
     archived: Option<bool>,
 }
 
@@ -122,7 +123,7 @@ pub struct ListProjectsQuery {
     params(ListProjectsQuery, PageParams),
     responses(
         (status = OK, description = "Projects ordered by name (case-insensitive)", body = Page<ProjectResponse>),
-        (status = BAD_REQUEST, description = "Invalid query parameter or invalid cursor (`invalid_cursor`)",
+        (status = BAD_REQUEST, description = "Invalid query parameter, or invalid cursor (`invalid_cursor`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -154,6 +155,7 @@ pub async fn list(
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateProjectRequest {
+    /// Surrounding whitespace is removed first. The limits apply to the trimmed value.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, min_length = 1, max_length = 200, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "ZeitZeit")]
     name: Option<ProjectName>,

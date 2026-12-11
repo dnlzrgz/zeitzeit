@@ -43,9 +43,10 @@ pub struct Page<T> {
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct PageParams {
-    /// Opaque cursor from a previous page's `next_cursor`.
+    /// Opaque cursor from a previous page's `next_cursor`. Omit it for the
+    /// first page. An empty value is a 400.
     cursor: Option<String>,
-    /// Page size, 1 to 100 (default 20). Values out of range are clamped.
+    /// Page size, 1 to 100 (default 20). 0 and values above 100 are clamped.
     limit: Option<u32>,
 }
 

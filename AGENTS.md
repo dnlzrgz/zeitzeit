@@ -68,6 +68,7 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 - Problems in the path or query string, including cursors and `from` after `to`, are 400.
 - A well-formed JSON body with a bad field is 422 `validation_failed`. Malformed JSON is 400.
 - A bad cursor is `invalid_cursor`, and a client restarts paging on it. Every cursor key type implements `CursorKey`, so each list checks its cursor in `pagination.rs`.
+- `limit` is clamped to 1 to 100. A value that isn't a `u32` is a 400.
 - Some responses are not problem+json on purpose. `/healthz` and `/readyz` return plain text, the request timeout returns 408 with an empty body, and a caught panic returns 500 with the text "Service panicked".
 - Every problem+json body has a `code` from `ErrorCode`. Clients match on `code` and never on `detail`, so a code is never renamed or given a new meaning, but a detail can be reworded.
 - New codes can be added at any time without a new API version. A client treats a code it doesn't know like the generic error for the HTTP status, so a Rust client needs a fallback variant marked `#[serde(other)]` in its code enum. Without it, any new code would break deserialization in older clients.
@@ -84,6 +85,7 @@ Two options were rejected. Returning `AppError` from the repo would put HTTP sta
 - The `path` in `#[utoipa::path]` is relative to the module's nest in `router.rs`.
 - Every `#[utoipa::path]` sets an `operation_id` in snake_case, a verb and usually a noun, like `create_project`, `start_timer` or `login`. utoipa would default to the function name, which repeats across modules, and generated clients key on the id. Ids are part of the API contract, so renaming a handler must not change them.
 - DTOs derive `ToSchema`, and newtypes declare their wire type, as `WeekStart` does.
+- `Name` and `Description` fields trim surrounding whitespace, and their docs say so.
 - `#[schema]` limits copy the `#[garde]` or newtype rules by hand, so keep them in sync. utoipa only takes a literal pattern, so every `Name` field repeats its `#[schema]`. Copy it from `CreateProjectRequest`.
 - Authenticated routes declare `security(("bearer" = []))`.
 - List every error status a handler can return, with `body = ProblemDetails` and `content_type = "application/problem+json"`. A description names the specific codes it covers, like ``"No timer is running (`no_timer_running`)"``. Rate-limited routes also document `Retry-After` on 429. Errors any route can return (413, 415, 503) are not listed.

@@ -26,6 +26,7 @@ fn name_conflict(err: sqlx::Error) -> AppError {
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTagRequest {
+    /// Surrounding whitespace is removed first. The limits apply to the trimmed value.
     #[schema(value_type = String, min_length = 1, max_length = 100, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "billable")]
     name: TagName,
 }
@@ -112,7 +113,7 @@ pub async fn get(
     params(PageParams),
     responses(
         (status = OK, description = "Tags ordered by name (case-insensitive)", body = Page<TagResponse>),
-        (status = BAD_REQUEST, description = "Invalid query parameter or invalid cursor (`invalid_cursor`)",
+        (status = BAD_REQUEST, description = "Invalid query parameter, or invalid cursor (`invalid_cursor`)",
             body = ProblemDetails, content_type = "application/problem+json"),
         (status = UNAUTHORIZED, description = "Missing, invalid or expired token",
             body = ProblemDetails, content_type = "application/problem+json"),
@@ -142,6 +143,7 @@ pub async fn list(
 #[derive(Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateTagRequest {
+    /// Surrounding whitespace is removed first. The limits apply to the trimmed value.
     #[serde(default, deserialize_with = "present")]
     #[schema(value_type = String, min_length = 1, max_length = 100, pattern = r"^[^\x00-\x1F\x7F-\x9F]*$", example = "billable")]
     name: Option<TagName>,
