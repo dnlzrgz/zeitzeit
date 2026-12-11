@@ -57,6 +57,7 @@ pub fn test_app_with<'a>(
     }
 }
 
+#[derive(Clone)]
 pub struct TestClient {
     app: Router,
 }

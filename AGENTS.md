@@ -109,6 +109,7 @@ New settings go through `RawConfig` into `Config` in `config.rs`, get validation
 - Validate in the application, where the error messages can be useful. Keep the CHECK constraints in the migration in sync as the last line of defence. Use `invalid_on` only for rules that compare a new value with a stored one, like `time_entries_stopped_after_started`.
 - Names typed by people use `Name<MAX>`, and entry descriptions use `time_entries::Description`. In a struct that derives `Validate`, mark such a field `#[garde(skip)]`. A new name column copies the CHECK constraints of `projects.name` in the migration.
 - No release exists yet, so the schema lives in the initial migration and is edited in place. After an edit, reset the dev database as described under Commands. Once the first release is tagged, migrations are append-only and this rule changes.
+- The `time_entry_tags` triggers bump `time_entries.updated_at` on every link insert or delete, so any change to an entry's API representation must change `updated_at`. An entry written in the same transaction keeps its value. Statements that lock several entries do it in id order. Deleting a tag locks the tag, then its entries, then deletes, because entry writes lock the entry before its links and the cascade would take the links first. Deleting a project locks the project, then its entries, because `ON DELETE SET NULL` would update them in scan order. Deleting a whole user (no route yet) must follow the same order.
 
 ### Time
 
@@ -122,6 +123,7 @@ New settings go through `RawConfig` into `Config` in `config.rs`, get validation
 
 - Check every write for races, such as two timer starts or two logins at once.
 - Creating an entry with a project, or moving an entry to another project, locks that project with `SELECT ... FOR SHARE` before writing, so nobody can archive or delete it before the commit. New writes that set a project do the same through `lock_project` in `time_entries/repo.rs`.
+- Writes that set tags lock them with `FOR SHARE` in id order through `lock_tags` in `time_entries/repo.rs` before they write the entry. A tag deleted in the meantime is a `tag_not_found`, not a foreign key error or a deadlock.
 - The `one_running_timer_per_user` index settles concurrent timer starts. There is no read before the insert.
 
 ## Testing

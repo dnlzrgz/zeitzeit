@@ -1,9 +1,12 @@
 mod common;
 
+use std::time::Duration;
+
 use axum::{http::StatusCode, response::Response};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde_json::{Value, json};
 use sqlx::{PgPool, postgres::PgPoolOptions};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use common::{
@@ -711,4 +714,163 @@ async fn a_project_locked_past_the_lock_timeout_is_a_503(pool: PgPool) {
     assert_eq!(count_entries(&pool).await, 0);
     // sqlx::test can't drop the database while this pool holds connections.
     app_pool.close().await;
+}
+
+/// Waits until some statement of this database waits for a lock.
+async fn wait_for_a_lock_wait(pool: &PgPool, request: &JoinHandle<Response>) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (
+                 SELECT FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+                  WHERE NOT l.granted AND a.datname = current_database())",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap()
+        {
+            assert!(
+                !request.is_finished(),
+                "the request finished without waiting on a lock"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the request waits on a lock");
+}
+
+#[sqlx::test]
+async fn adding_a_tag_that_is_being_deleted_is_a_tag_not_found(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let tag = create_tag(&app, &token, "billable").await;
+    let mut body = entry("2026-01-05T09:00:00Z", "2026-01-05T10:00:00Z");
+    body["tag_ids"] = json!([tag]);
+    create_entry(&app, &token, &body).await;
+    let id = id_of(
+        &create_entry(
+            &app,
+            &token,
+            &entry("2026-01-05T11:00:00Z", "2026-01-05T12:00:00Z"),
+        )
+        .await,
+    )
+    .to_owned();
+
+    // Stands in for a tag delete that has not committed yet.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM tags WHERE id = $1")
+        .bind(tag.parse::<Uuid>().unwrap())
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    let patch_app = app.clone();
+    let patch_token = token.clone();
+    let patch_id = id.clone();
+    let request = tokio::spawn(async move {
+        patch_entry(
+            &patch_app,
+            &patch_token,
+            &patch_id,
+            &json!({ "tag_ids": [tag] }),
+        )
+        .await
+    });
+    wait_for_a_lock_wait(&pool, &request).await;
+    tx.commit().await.unwrap();
+
+    let res = request.await.unwrap();
+    let body = assert_problem(res, StatusCode::NOT_FOUND, "racing patch").await;
+    assert_eq!(body["code"], "tag_not_found");
+    assert_eq!(get_entry(&app, &token, &id).await["tag_ids"], json!([]));
+}
+
+#[sqlx::test]
+async fn deleting_a_tag_does_not_deadlock_with_a_write_that_holds_its_entry(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let tag = create_tag(&app, &token, "billable").await;
+    let mut body = entry("2026-01-05T09:00:00Z", "2026-01-05T10:00:00Z");
+    body["tag_ids"] = json!([tag]);
+    let id = id_of(&create_entry(&app, &token, &body).await)
+        .parse::<Uuid>()
+        .unwrap();
+
+    // Stands in for a PATCH that has locked the entry and is about to take
+    // the tag off it.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM time_entries WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    let delete_app = app.clone();
+    let delete_token = token.clone();
+    let request = tokio::spawn(async move {
+        delete_app
+            .delete(&format!("{TAGS}/{tag}"))
+            .bearer(&delete_token)
+            .send()
+            .await
+    });
+    wait_for_a_lock_wait(&pool, &request).await;
+    sqlx::query("DELETE FROM time_entry_tags WHERE time_entry_id = $1")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .expect("the delete does not hold the link while it waits for the entry");
+    tx.commit().await.unwrap();
+
+    assert_eq!(request.await.unwrap().status(), StatusCode::NO_CONTENT);
+}
+
+#[sqlx::test]
+async fn deleting_a_project_locks_its_entries_in_id_order(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let token = token_for(&app, &pool, "ada@example.com").await;
+    let project = create_project(&app, &token, "ZeitZeit").await;
+    let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    // The larger id goes in first, so that the SET NULL cascade without the
+    // entry locks reaches it before the smaller one.
+    for id in [second, first] {
+        sqlx::query(
+            "INSERT INTO time_entries (id, user_id, project_id, started_at, stopped_at)
+             SELECT $1, user_id, id, now() - interval '1 hour', now()
+               FROM projects WHERE id = $2::uuid",
+        )
+        .bind(id)
+        .bind(&project)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    // Stands in for a tag delete, which locks its entries in id order.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SELECT FROM time_entries WHERE id = $1 FOR UPDATE")
+        .bind(first)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+
+    let delete_app = app.clone();
+    let delete_token = token.clone();
+    let request = tokio::spawn(async move {
+        delete_app
+            .delete(&format!("{PROJECTS}/{project}"))
+            .bearer(&delete_token)
+            .send()
+            .await
+    });
+    wait_for_a_lock_wait(&pool, &request).await;
+    sqlx::query("SELECT FROM time_entries WHERE id = $1 FOR UPDATE")
+        .bind(second)
+        .execute(&mut *tx)
+        .await
+        .expect("the delete does not hold the later entry while it waits for the earlier one");
+    tx.commit().await.unwrap();
+
+    assert_eq!(request.await.unwrap().status(), StatusCode::NO_CONTENT);
 }

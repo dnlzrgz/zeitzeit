@@ -1,6 +1,7 @@
 mod common;
 
 use axum::{http::StatusCode, response::Response};
+use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -59,6 +60,13 @@ async fn list_names(app: &TestClient, token: &str, query: &str) -> (Vec<String>,
         .map(|p| p["name"].as_str().unwrap().to_owned())
         .collect();
     (names, body["next_cursor"].as_str().map(str::to_owned))
+}
+
+async fn entry_updated_at(pool: &PgPool) -> DateTime<Utc> {
+    sqlx::query_scalar("SELECT updated_at FROM time_entries")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 #[sqlx::test]
@@ -196,7 +204,7 @@ async fn get_rejects_an_invalid_id(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn delete_removes_the_project_and_keeps_its_entries(pool: PgPool) {
+async fn delete_removes_the_project_and_keeps_and_bumps_its_entries(pool: PgPool) {
     let app = test_app(pool.clone());
     let token = token_for(&app, &pool, "ada@example.com").await;
     let id = create_project(&app, &token, "ZeitZeit").await;
@@ -209,6 +217,7 @@ async fn delete_removes_the_project_and_keeps_its_entries(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    let updated_at = entry_updated_at(&pool).await;
 
     let uri = format!("{PROJECTS}/{id}");
     let res = app.delete(&uri).bearer(&token).send().await;
@@ -225,6 +234,7 @@ async fn delete_removes_the_project_and_keeps_its_entries(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(orphans, 1);
+    assert!(entry_updated_at(&pool).await > updated_at);
 }
 
 #[sqlx::test]

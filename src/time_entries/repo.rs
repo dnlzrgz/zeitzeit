@@ -48,6 +48,36 @@ async fn lock_project(
     .ok_or(WriteError::ProjectNotFound)
 }
 
+/// Sorts `tag_ids` and drops duplicates.
+fn distinct(tag_ids: &[Uuid]) -> Vec<Uuid> {
+    let mut ids = tag_ids.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Locks the user's tags in id order so they cannot be deleted before the
+/// write commits. `ids` must be sorted and distinct. Deleting a tag locks the
+/// tag first and then its entries, so this must run before the entry is written.
+async fn lock_tags(conn: &mut PgConnection, user_id: Uuid, ids: &[Uuid]) -> Result<(), WriteError> {
+    let locked: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM tags
+          WHERE user_id = $1 AND id = ANY($2)
+          ORDER BY id
+            FOR SHARE",
+    )
+    .bind(user_id)
+    .bind(ids)
+    .fetch_all(conn)
+    .await?;
+
+    if locked.len() == ids.len() {
+        Ok(())
+    } else {
+        Err(WriteError::TagNotFound)
+    }
+}
+
 pub struct NewEntry<'a> {
     pub project_id: Option<Uuid>,
     pub description: &'a str,
@@ -73,9 +103,12 @@ pub async fn create(
         return Err(WriteError::ProjectArchived);
     }
 
+    let tag_ids = distinct(new.tag_ids);
+    lock_tags(&mut tx, user_id, &tag_ids).await?;
+
     let id = insert(&mut tx, user_id, new).await?;
-    if !new.tag_ids.is_empty() {
-        set_tags(&mut tx, user_id, id, new.tag_ids).await?;
+    if !tag_ids.is_empty() {
+        replace_tags(&mut tx, user_id, id, &tag_ids).await?;
     }
 
     let entry = find(&mut *tx, user_id, id)
@@ -105,56 +138,30 @@ async fn insert(
     .await
 }
 
-async fn set_tags(
-    conn: &mut PgConnection,
-    user_id: Uuid,
-    entry_id: Uuid,
-    tag_ids: &[Uuid],
-) -> Result<(), WriteError> {
-    let mut ids = tag_ids.to_vec();
-    ids.sort_unstable();
-    ids.dedup();
-
-    let found = replace_tags(conn, user_id, entry_id, &ids).await?;
-    if usize::try_from(found).ok() != Some(ids.len()) {
-        return Err(WriteError::TagNotFound);
-    }
-
-    Ok(())
-}
-
-/// Makes `tag_ids` the entry's whole tag set and returns how many of them the
-/// user has.
+/// Makes `tag_ids` the entry's whole tag set. They must be sorted, distinct,
+/// locked with `lock_tags` and belong to the user.
 async fn replace_tags(
     conn: &mut PgConnection,
     user_id: Uuid,
     entry_id: Uuid,
     tag_ids: &[Uuid],
-) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "WITH wanted AS (
-             SELECT id FROM tags WHERE user_id = $2 AND id = ANY($3)
-         ), removed AS (
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "WITH removed AS (
              DELETE FROM time_entry_tags
               WHERE time_entry_id = $1 AND user_id = $2 AND tag_id <> ALL($3)
-             RETURNING 1
-         ), added AS (
-             INSERT INTO time_entry_tags (time_entry_id, tag_id, user_id)
-             SELECT $1, id, $2 FROM wanted
-             ON CONFLICT DO NOTHING
-             RETURNING 1
-         ), touched AS (
-             UPDATE time_entries SET updated_at = now()
-              WHERE id = $1 AND user_id = $2
-                AND (EXISTS (SELECT FROM removed) OR EXISTS (SELECT FROM added))
          )
-         SELECT count(*) FROM wanted",
+         INSERT INTO time_entry_tags (time_entry_id, tag_id, user_id)
+         SELECT $1, id, $2 FROM unnest($3) AS id
+         ON CONFLICT DO NOTHING",
     )
     .bind(entry_id)
     .bind(user_id)
     .bind(tag_ids)
-    .fetch_one(conn)
-    .await
+    .execute(conn)
+    .await?;
+
+    Ok(())
 }
 
 pub async fn find(
@@ -262,6 +269,11 @@ pub async fn update(
         None => false,
     };
 
+    let tag_ids = changes.tag_ids.map(distinct);
+    if let Some(tag_ids) = &tag_ids {
+        lock_tags(&mut tx, user_id, tag_ids).await?;
+    }
+
     let Some(old_project) = update_row(&mut tx, user_id, id, changes).await? else {
         return Ok(None);
     };
@@ -270,8 +282,8 @@ pub async fn update(
         return Err(WriteError::ProjectArchived);
     }
 
-    if let Some(tag_ids) = changes.tag_ids {
-        set_tags(&mut tx, user_id, id, tag_ids).await?;
+    if let Some(tag_ids) = &tag_ids {
+        replace_tags(&mut tx, user_id, id, tag_ids).await?;
     }
 
     let entry = find(&mut *tx, user_id, id)

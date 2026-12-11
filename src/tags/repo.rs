@@ -68,16 +68,45 @@ pub async fn update(
     .await
 }
 
-/// Also takes the tag off every time entry.
+/// Also takes the tag off every time entry, which updates them. Locks the tag,
+/// then its entries in id order, and only then deletes. Entry writes lock the
+/// entry before its tag links, so letting the cascade take the links first
+/// would deadlock with them.
 pub async fn delete(pool: &PgPool, user_id: Uuid, id: Uuid) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
-        "DELETE FROM tags
-         WHERE id = $1 AND user_id = $2",
+    let mut tx = pool.begin().await?;
+
+    let exists = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM tags
+          WHERE id = $1 AND user_id = $2
+            FOR UPDATE",
     )
     .bind(id)
     .bind(user_id)
-    .execute(pool)
+    .fetch_optional(&mut *tx)
+    .await?
+    .is_some();
+    if !exists {
+        return Ok(false);
+    }
+
+    sqlx::query(
+        "SELECT id FROM time_entries
+          WHERE id IN (SELECT time_entry_id FROM time_entry_tags
+                        WHERE tag_id = $1 AND user_id = $2)
+          ORDER BY id
+            FOR UPDATE",
+    )
+    .bind(id)
+    .bind(user_id)
+    .execute(&mut *tx)
     .await?;
 
-    Ok(result.rows_affected() == 1)
+    sqlx::query("DELETE FROM tags WHERE id = $1 AND user_id = $2")
+        .bind(id)
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
+    Ok(true)
 }

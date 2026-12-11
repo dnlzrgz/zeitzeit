@@ -144,3 +144,28 @@ CREATE TRIGGER tags_set_updated_at BEFORE UPDATE ON tags
 
 CREATE TRIGGER time_entries_set_updated_at BEFORE UPDATE ON time_entries
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- An entry's API representation includes its tags, so a link change bumps the
+-- entry. Entries are locked in id order, see the lock order in AGENTS.md. An
+-- entry already written in this transaction keeps its updated_at.
+CREATE FUNCTION touch_time_entries_of_changed_links() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    UPDATE time_entries e SET updated_at = now()
+      FROM (SELECT id FROM time_entries
+             WHERE id IN (SELECT time_entry_id FROM changed_links)
+               AND updated_at < now()
+             ORDER BY id
+               FOR UPDATE) locked
+     WHERE e.id = locked.id;
+    RETURN NULL;
+END;
+$$;
+
+-- Transition tables are not allowed on a trigger with several events.
+CREATE TRIGGER time_entry_tags_touch_entries_on_insert AFTER INSERT ON time_entry_tags
+    REFERENCING NEW TABLE AS changed_links
+    FOR EACH STATEMENT EXECUTE FUNCTION touch_time_entries_of_changed_links();
+
+CREATE TRIGGER time_entry_tags_touch_entries_on_delete AFTER DELETE ON time_entry_tags
+    REFERENCING OLD TABLE AS changed_links
+    FOR EACH STATEMENT EXECUTE FUNCTION touch_time_entries_of_changed_links();

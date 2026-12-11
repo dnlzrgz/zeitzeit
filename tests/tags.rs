@@ -182,35 +182,56 @@ async fn another_users_tag_is_not_found_and_stays_unchanged(pool: PgPool) {
     assert_eq!(get_tag(&app, &ada, &id).await, before);
 }
 
-#[sqlx::test]
-async fn delete_removes_the_tag_from_entries_and_keeps_the_entries(pool: PgPool) {
-    let app = test_app(pool.clone());
-    let token = token_for(&app, &pool, "ada@example.com").await;
-    let id = create_tag(&app, &token, "billable").await;
+async fn create_entry(app: &TestClient, token: &str, tag_ids: &[&str]) -> String {
     let res = app
         .post(TIME_ENTRIES)
-        .bearer(&token)
+        .bearer(token)
         .json(&json!({
             "started_at": "2026-01-05T09:00:00Z",
             "stopped_at": "2026-01-05T10:00:00Z",
-            "tag_ids": [id],
+            "tag_ids": tag_ids,
         }))
         .send()
         .await;
     assert_eq!(res.status(), StatusCode::CREATED);
-    let entry = json_body(res).await["id"].as_str().unwrap().to_owned();
+    json_body(res).await["id"].as_str().unwrap().to_owned()
+}
 
-    let uri = format!("{TAGS}/{id}");
-    let res = app.delete(&uri).bearer(&token).send().await;
-    assert_eq!(res.status(), StatusCode::NO_CONTENT);
-    let res = app.delete(&uri).bearer(&token).send().await;
-    assert_problem(res, StatusCode::NOT_FOUND, "second delete").await;
-
+async fn get_entry(app: &TestClient, token: &str, id: &str) -> Value {
     let res = app
-        .get(&format!("{TIME_ENTRIES}/{entry}"))
-        .bearer(&token)
+        .get(&format!("{TIME_ENTRIES}/{id}"))
+        .bearer(token)
         .send()
         .await;
     assert_eq!(res.status(), StatusCode::OK);
-    assert_eq!(json_body(res).await["tag_ids"], json!([]));
+    json_body(res).await
+}
+
+#[sqlx::test]
+async fn delete_removes_the_tag_from_entries_and_bumps_only_those_entries(pool: PgPool) {
+    let app = test_app(pool.clone());
+    let ada = token_for(&app, &pool, "ada@example.com").await;
+    let bob = token_for(&app, &pool, "bob@example.com").await;
+    let id = create_tag(&app, &ada, "billable").await;
+    let other = create_tag(&app, &ada, "other").await;
+    let bobs_tag = create_tag(&app, &bob, "billable").await;
+    let tagged = create_entry(&app, &ada, &[&id, &other]).await;
+    let untagged = create_entry(&app, &ada, &[&other]).await;
+    let bobs = create_entry(&app, &bob, &[&bobs_tag]).await;
+    let before = get_entry(&app, &ada, &tagged).await;
+    let untagged_before = get_entry(&app, &ada, &untagged).await;
+    let bobs_before = get_entry(&app, &bob, &bobs).await;
+
+    let uri = format!("{TAGS}/{id}");
+    let res = app.delete(&uri).bearer(&ada).send().await;
+    assert_eq!(res.status(), StatusCode::NO_CONTENT);
+    let res = app.delete(&uri).bearer(&ada).send().await;
+    assert_problem(res, StatusCode::NOT_FOUND, "second delete").await;
+
+    let after = get_entry(&app, &ada, &tagged).await;
+    assert_eq!(after["tag_ids"], json!([other]));
+    assert_ne!(after["updated_at"], before["updated_at"]);
+    assert_eq!(after["created_at"], before["created_at"]);
+    assert_eq!(get_entry(&app, &ada, &untagged).await, untagged_before);
+    assert_eq!(get_entry(&app, &bob, &bobs).await, bobs_before);
 }
