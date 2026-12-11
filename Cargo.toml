@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.94"
 description = "Self-hosted time tracker"
 authors = ["daniel <contact@dnlzrgz.com>"]
-license = "MIT"
+license = "AGPL-3.0-or-later"
 repository = "https://github.com/dnlzrgz/zeitzeit"
 publish = false
 

@@ -6,6 +6,8 @@ Guide for contributors and coding agents working in this repository.
 
 ZeitZeit is a self-hosted personal time tracker with a REST API. Users have projects and tags, track time with a timer or with manual entries, and will get reports in their own timezone. Reports are not built yet.
 
+The project is AGPL-3.0-or-later. The OpenAPI document links the source from `repository` in `Cargo.toml`. A modified version must point `repository` at its own source (AGPL section 13).
+
 The OpenAPI spec at `GET /api/v1/openapi.json` lists every route. It is generated from the code.
 
 ## Stack
